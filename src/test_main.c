@@ -368,6 +368,88 @@ int main(void)
         CHECK(1, "OSD notifications initialisation et purge");
     }
 
+    /* reset clavier / page 2 : pas de caractere '!' parasite au demarrage d'Atmos */
+    {
+        size_t rn = 0;
+        u8 *rb = file_read("roms/atmos.rom", &rn);
+        int page2_zero = 1, has_bang = 0, has_ready = 0;
+        u32 ovl_sum = 0;
+        CHECK(rb && rn == 16384, "chargement de roms/atmos.rom pour test de boot");
+        if (rb && rn == 16384) {
+            memcpy(rom_basic, rb, 16384);
+            free(rb);
+            disk_on = 0; md_ctl = 0; cfg.fast_tape = 0; cfg.cpu_turbo = 0; tape = NULL; tape_len = 0;
+            machine_hard_reset();
+            for (i = 0x0200; i < 0x0300; i++) if (ram[i] != 0) { page2_zero = 0; break; }
+            for (i = 0xC980; i <= 0xFFFF; i++) ovl_sum += ram[i];
+            CHECK(page2_zero && ram[0x02DF] == 0, "ram_power_on : page 2 ($0200-$02FF) et $02DF a zero");
+            CHECK(ovl_sum != 0, "ram_power_on : RAM de recouvrement ($C980-$FFFF) non nulle");
+            audio_muted = 1;
+            for (i = 0; i < 200; i++) emu_frame();
+            audio_muted = 0;
+            for (i = 0xBB80; i < 0xBFE0; i++) if (ram[i] == '!') { has_bang = 1; break; }
+            for (i = 0xBB80; i <= 0xBFE0 - 5; i++)
+                if (memcmp(&ram[i], "Ready", 5) == 0) { has_ready = 1; break; }
+            CHECK(has_ready && !has_bang && ram[0x02DF] == 0, "boot Atmos : prompt Ready sans '!' parasite");
+        } else {
+            free(rb);
+        }
+    }
+
+    /* pave numerique : chiffres 0..9 (quel que soit Verr. Num.), Entree, et Shift auto sur ROM AZERTY */
+    {
+        static const int num_sc[10] = { 0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49 };
+        static const int num_ky[10] = { KY_0, KY_1, KY_2, KY_3, KY_4, KY_5, KY_6, KY_7, KY_8, KY_9 };
+        int ok_qw = 1, ok_az = 1, k, c1_before = 0, c1_after = 0, camp_before = 0, camp_after = 0;
+
+        rom_numpad_shift = 0;
+        for (k = 0; k < 10; k++) if (sc_to_oric(num_sc[k]) != num_ky[k]) ok_qw = 0;
+        CHECK(ok_qw && sc_to_oric(0xE01C) == KY_RET, "pave numerique QWERTY : 0..9 et Entree");
+
+        rom_numpad_shift = 1;
+        for (k = 0; k < 10; k++) if (sc_to_oric(num_sc[k]) != (num_ky[k] | KF_SHIFT)) ok_az = 0;
+        CHECK(ok_az && sc_to_oric(0xE01C) == KY_RET, "pave numerique AZERTY : 0..9 avec KF_SHIFT et Entree");
+
+        kbd_clear();
+        key_set(KY_LSHIFT, 1);
+        key_set(KY_1 | KF_SHIFT, 1);
+        key_set(KY_2 | KF_SHIFT, 1);
+        key_set(KY_1 | KF_SHIFT, 0);
+        CHECK((keyrows[KY_LSHIFT >> 8] & (KY_LSHIFT & 255)) != 0, "pave numerique : Shift reste actif tant qu'une touche ou Shift physique est maintenu");
+        key_set(KY_LSHIFT, 0);
+        CHECK((keyrows[KY_LSHIFT >> 8] & (KY_LSHIFT & 255)) != 0, "pave numerique : Shift reste actif tant que la 2e touche du pave est maintenue");
+        key_set(KY_2 | KF_SHIFT, 0);
+        CHECK((keyrows[KY_LSHIFT >> 8] & (KY_LSHIFT & 255)) == 0, "pave numerique : Shift relache quand tout est relache");
+        key_set(KY_1 | KF_SHIFT, 1);
+        kbd_clear();
+        CHECK(keyrows[0] == 0 && (keyrows[KY_LSHIFT >> 8] & (KY_LSHIFT & 255)) == 0, "kbd_clear : reinitialise matrice et Shift virtuel");
+
+        CHECK(rom_assign("roms/atmos_azerty_slowboot_pc_accents.rom") == 1 && rom_is_azerty && rom_numpad_shift,
+              "ROM AZERTY slowboot : rom_numpad_shift detecte automatiquement");
+        disk_on = 0; md_ctl = 0; cfg.fast_tape = 0; cfg.cpu_turbo = 0; tape = NULL; tape_len = 0;
+        machine_hard_reset();
+        audio_muted = 1;
+        for (i = 0; i < 200; i++) emu_frame();
+        for (i = 0xBB80; i < 0xBFE0; i++) {
+            if (ram[i] == '1') c1_before++;
+            if (ram[i] == '&') camp_before++;
+        }
+        key_set(sc_to_oric(0x4F), 1);
+        for (i = 0; i < 15; i++) emu_frame();
+        key_set(sc_to_oric(0x4F), 0);
+        for (i = 0; i < 5; i++) emu_frame();
+        audio_muted = 0;
+        for (i = 0xBB80; i < 0xBFE0; i++) {
+            if (ram[i] == '1') c1_after++;
+            if (ram[i] == '&') camp_after++;
+        }
+        CHECK(c1_after == c1_before + 1 && camp_after == camp_before, "boot AZERTY : appui pave numerique 1 affiche '1' (et non '&')");
+
+        CHECK(rom_assign("roms/atmos_azerty_fastboot_number.rom") == 1 && rom_is_azerty && !rom_numpad_shift,
+              "ROM AZERTY number : pas de Shift automatique sur le pave numerique");
+        rom_numpad_shift = 0;
+    }
+
     printf(fails ? "\n%d echec(s)\n" : "\ntous les tests passent\n", fails);
     return fails != 0;
 }

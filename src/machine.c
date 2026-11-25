@@ -59,7 +59,7 @@ void machine_hard_reset(void)
     md_ctl = 0;
     paging_update();
     via_reset(); ay_reset(); fdc_reset();
-    memset(keyrows, 0, sizeof keyrows);
+    kbd_clear();
     hires_mode = 0; next_sixty = 0; frame_lines = 312; vline = 0; vcyc = 0;
     vsync_lvl = 0; tq_len = tq_pos = 0; tq_delay = 0;
     tape_act = 0; periph_acc = 0; ay_acc = 0; gen_state = 0; tape_in = 0; fdc_hot = 0; mix_sum = mix_n = 0; out_phase = 0;

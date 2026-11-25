@@ -35,7 +35,8 @@ void ram_power_on(void)
     int i;
     for (i = 0; i < 65536; i++) {
         x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-        ram[i] = (i >= 0xA000 && i < 0xC000) ? 0 : (u8)(x >> 11);
+        /* Zero VRAM ($A000-$BFFF) and Page 2 ($0200-$02FF, incl. $02DF kbd buffer not cleared by Atmos ROM) */
+        ram[i] = ((i >= 0x0200 && i < 0x0300) || (i >= 0xA000 && i < 0xC000)) ? 0 : (u8)(x >> 11);
     }
 }
 

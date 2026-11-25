@@ -18,6 +18,12 @@ int  rom_assign(const char *path);
 void rom_scan(void);
 void switch_rom(const char *path);
 
+/* Analyse des sous-fichiers (exposition pour les tests) */
+void parse_tap_subs(const char *path);
+void parse_dsk_subs(const char *path);
+extern int bnsub;
+extern int binfo_sel;
+
 void browser_enter(void);
 void browser_leave_resume(void);
 void browser_draw(void);

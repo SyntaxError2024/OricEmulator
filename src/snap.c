@@ -216,7 +216,7 @@ int snap_load(const char *path)
     if (tape && m.tape_pos <= tape_len) tape_pos = m.tape_pos;
     paging_update();
     via_update_irq();
-    memset(keyrows, 0, sizeof keyrows);
+    kbd_clear();
     gen_state = 0; tape_in = 0; tq_len = tq_pos = 0; tq_delay = 0; tape_act = 0; fdc_hot = 0; frame_done = 0;
     periph_acc = 0; ay_acc = 0; mix_sum = mix_n = 0; out_phase = 0; ring_r = ring_w = 0;
     machine_running = 1; vram = ram; mode = MODE_RUN; boot_turbo = 0;
@@ -310,7 +310,7 @@ void do_snapshot_save(void)
 
 void do_snapshot_load(const char *path)
 {
-    if (snap_load(path)) { memset(keyrows, 0, sizeof keyrows); show_note("Snapshot charge"); }
+    if (snap_load(path)) { kbd_clear(); show_note("Snapshot charge"); }
 }
 
 void do_snapshot_load_last(void)

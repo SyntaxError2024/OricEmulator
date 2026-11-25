@@ -62,7 +62,7 @@ static void run_command(int id)
     switch (id) {
     case IDM_BROWSER:
         if (mode == MODE_BROWSER) { if (machine_running) browser_leave_resume(); }
-        else if (mode == MODE_RUN) { memset(keyrows, 0, sizeof keyrows); browser_enter(); }
+        else if (mode == MODE_RUN) { kbd_clear(); browser_enter(); }
         break;
     case IDM_ASPECT: set_aspect_ratio(!cfg.aspect_43); break;
     case IDM_HARD: if (mode != MODE_NOROM) boot_machine(disk_on, 0); break;
@@ -305,7 +305,7 @@ static void on_key(WPARAM vk, LPARAM l, int down)
         return;
     }
     if (down && !repeat) {
-        if (sc == cfg.k_browser) { memset(keyrows, 0, sizeof keyrows); browser_enter(); return; }
+        if (sc == cfg.k_browser) { kbd_clear(); browser_enter(); return; }
         if (sc == cfg.k_hard)    { boot_machine(disk_on, 0); show_note("Hard Reset"); return; }
         if (sc == cfg.k_soft)    { machine_nmi(); show_note("Soft Reset (NMI)"); return; }
         if (sc == cfg.k_turbo)   { turbo = !turbo; update_title(); show_note(turbo ? "Turbo: ACTIF" : "Turbo: DESACTIVE"); return; }
@@ -393,7 +393,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CHAR:
         if (mode == MODE_BROWSER && w > 32 && w < 127) browser_jump((char)w);
         return 0;
-    case WM_KILLFOCUS: memset(keyrows, 0, sizeof keyrows); return 0;
+    case WM_KILLFOCUS: kbd_clear(); return 0;
     case WM_CONTEXTMENU: {
         int px = (int)(short)LOWORD(l), py = (int)(short)((l >> 16) & 0xFFFF);
         if (l == -1) { POINT pt; GetCursorPos(&pt); px = pt.x; py = pt.y; }

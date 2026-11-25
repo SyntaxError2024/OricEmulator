@@ -16,26 +16,28 @@ TEST_LDLIBS := -lwinmm -lgdi32 -lm
 
 # Détection de l'OS (Windows vs Linux / Unix)
 ifeq ($(OS),Windows_NT)
+
     # --- Configuration Windows native ---
     ifeq ($(origin CC),default)
         CC := gcc
     endif
+
     CC      ?= gcc
     WINDRES ?= windres
 
-    ifeq ($(findstring sh,$(SHELL)),sh)
-        # Shell POSIX sous Windows (ex: Git Bash, MSYS2)
-        MKDIR_OBJ := mkdir -p $(OBJDIR)
-        RM_OBJ    := rm -rf $(OBJDIR)
-        RM_FILE   := rm -f
-        KILL_EXE  := -taskkill /f /im $(TARGET) 2>/dev/null || true
-    else
+    ifeq ($(OS),Windows_NT)
         # CMD.EXE standard Windows
         MKDIR_OBJ := -@if not exist "$(OBJDIR)" mkdir "$(OBJDIR)"
         RM_OBJ    := -@if exist "$(OBJDIR)" rmdir /S /Q "$(OBJDIR)"
         RM_FILE   := -@if exist
         KILL_EXE  := -taskkill /f /im $(TARGET) >NUL 2>&1
+    else
+        # Shell POSIX sous Windows (ex: Git Bash, MSYS2)
+        MKDIR_OBJ := mkdir -p $(OBJDIR)
+        RM_OBJ    := rm -rf $(OBJDIR)
+        RM_FILE   := rm -f
     endif
+
     TEST_RUNNER := $(TEST_TARGET)
 else
     # --- Configuration Linux / Unix (cross-compilation MinGW64) ---
