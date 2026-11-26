@@ -438,11 +438,13 @@ static const char hlsl_vs[] =
 static const char hlsl_ps[] =
     "// Oric : filtres de mise a l'echelle + effet CRT (pixel shader, SM 4.0)\n"
     "Texture2D tex : register(t0);\n"
+    "Texture2D info_tex : register(t1);\n"
     "SamplerState lin : register(s0);\n"
     "cbuffer C : register(b0)\n"
     "{\n"
     "    float4 c0;   // x: filtre, y: echelle entiere, z: CRT actif, w: facteur de scintillement de l'image\n"
     "    float4 c1;   // x: force des scanlines, y: luminescence, z: scintillement, w: compteur d'images\n"
+    "    float4 c2;   // x: panneau infos navigateur actif, y: limite Y OSD\n"
     "};\n"
     "static const float2 TSZ = float2(240.0, 224.0);\n"
     "\n"
@@ -554,8 +556,13 @@ static const char hlsl_ps[] =
     "    } else {\n"
     "        col = T(int2(floor(p)));\n"
     "    }\n"
+    "    bool is_info = (c2.x > 0.5 && p.y >= 160.0 && p.y < 208.0 && p.y < c2.y);\n"
+    "    if (is_info) {\n"
+    "        int2 ip = clamp(int2(floor(float2(p.x * 2.0, (p.y - 160.0) * 2.0))), int2(0, 0), int2(479, 95));\n"
+    "        col = info_tex.Load(int3(ip, 0)).rgb;\n"
+    "    }\n"
     "\n"
-    "    if (c0.z > 0.5) {\n"
+    "    if (c0.z > 0.5 && !is_info) {\n"
     "        float s = c1.x, glow = c1.y, a = c1.z, frame = c1.w;\n"
     "        int sy = (int)(st + 0.5);\n"
     "        float yy = floor(p.y), fy = p.y - yy, w;\n"
@@ -577,7 +584,10 @@ static const char hlsl_ps[] =
     "    return float4(saturate(col), 1.0);\n"
     "}\n";
 
-typedef struct { float c0[4], c1[4]; } GpuCB;
+typedef struct { float c0[4], c1[4], c2[4]; } GpuCB;
+
+static int osd_active_box;
+static int osd_bx, osd_by, osd_bw, osd_bh;
 
 static ID3D11Device *d3d_dev;
 static ID3D11DeviceContext *d3d_ctx;
@@ -587,6 +597,8 @@ static ID3D11VertexShader *d3d_vs;
 static ID3D11PixelShader *d3d_ps;
 static ID3D11Texture2D *d3d_tex;
 static ID3D11ShaderResourceView *d3d_srv;
+static ID3D11Texture2D *d3d_info_tex;
+static ID3D11ShaderResourceView *d3d_info_srv;
 static ID3D11SamplerState *d3d_smp;
 static ID3D11Buffer *d3d_cb;
 
@@ -595,6 +607,8 @@ void gpu_shutdown(void)
     if (d3d_ctx) { ID3D11DeviceContext_ClearState(d3d_ctx); ID3D11DeviceContext_Flush(d3d_ctx); }
     if (d3d_cb)  { ID3D11Buffer_Release(d3d_cb); d3d_cb = NULL; }
     if (d3d_smp) { ID3D11SamplerState_Release(d3d_smp); d3d_smp = NULL; }
+    if (d3d_info_srv) { ID3D11ShaderResourceView_Release(d3d_info_srv); d3d_info_srv = NULL; }
+    if (d3d_info_tex) { ID3D11Texture2D_Release(d3d_info_tex); d3d_info_tex = NULL; }
     if (d3d_srv) { ID3D11ShaderResourceView_Release(d3d_srv); d3d_srv = NULL; }
     if (d3d_tex) { ID3D11Texture2D_Release(d3d_tex); d3d_tex = NULL; }
     if (d3d_ps)  { ID3D11PixelShader_Release(d3d_ps); d3d_ps = NULL; }
@@ -705,6 +719,11 @@ int gpu_init(void)
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(d3d_dev, (ID3D11Resource *)d3d_tex, NULL, &d3d_srv);
     if (FAILED(hr)) { gpu_shutdown(); return 0; }
 
+    td.Width = INFO_FB_W; td.Height = INFO_FB_H;
+    hr = ID3D11Device_CreateTexture2D(d3d_dev, &td, NULL, &d3d_info_tex);
+    if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(d3d_dev, (ID3D11Resource *)d3d_info_tex, NULL, &d3d_info_srv);
+    if (FAILED(hr)) { gpu_shutdown(); return 0; }
+
     memset(&smd, 0, sizeof smd);
     smd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     smd.AddressU = smd.AddressV = smd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -729,7 +748,7 @@ int gpu_present(void)
     D3D11_VIEWPORT vp;
     GpuCB cb;
     float black[4] = { 0.f, 0.f, 0.f, 1.f };
-    ID3D11ShaderResourceView *srv = d3d_srv;
+    ID3D11ShaderResourceView *srvs[2] = { d3d_srv, d3d_info_srv };
     ID3D11SamplerState *smp = d3d_smp;
     ID3D11Buffer *cbuf = d3d_cb;
     HRESULT hr;
@@ -743,6 +762,14 @@ int gpu_present(void)
     for (y = 0; y < VH; y++) memcpy((char *)ms.pData + (size_t)y * ms.RowPitch, fb[y], VW * 4);
     ID3D11DeviceContext_Unmap(d3d_ctx, (ID3D11Resource *)d3d_tex, 0);
 
+    if (mode == MODE_BROWSER) {
+        hr = ID3D11DeviceContext_Map(d3d_ctx, (ID3D11Resource *)d3d_info_tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms);
+        if (SUCCEEDED(hr)) {
+            for (y = 0; y < INFO_FB_H; y++) memcpy((char *)ms.pData + (size_t)y * ms.RowPitch, info_fb[y], INFO_FB_W * 4);
+            ID3D11DeviceContext_Unmap(d3d_ctx, (ID3D11Resource *)d3d_info_tex, 0);
+        }
+    }
+
     flick_seed = flick_seed * 1664525u + 1013904223u;
     cb.c0[0] = (float)cfg.filter;
     cb.c0[1] = (float)sx;
@@ -752,6 +779,10 @@ int gpu_present(void)
     cb.c1[1] = cfg.crt_glow / 100.0f;
     cb.c1[2] = a;
     cb.c1[3] = (float)(frame_counter % 100000);
+    cb.c2[0] = (mode == MODE_BROWSER) ? 1.0f : 0.0f;
+    cb.c2[1] = osd_active_box ? (float)osd_by : 999.0f;
+    cb.c2[2] = 0.0f;
+    cb.c2[3] = 0.0f;
     hr = ID3D11DeviceContext_Map(d3d_ctx, (ID3D11Resource *)d3d_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms);
     if (FAILED(hr)) return 0;
     memcpy(ms.pData, &cb, sizeof cb);
@@ -766,7 +797,7 @@ int gpu_present(void)
     ID3D11DeviceContext_IASetPrimitiveTopology(d3d_ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(d3d_ctx, d3d_vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(d3d_ctx, d3d_ps, NULL, 0);
-    ID3D11DeviceContext_PSSetShaderResources(d3d_ctx, 0, 1, &srv);
+    ID3D11DeviceContext_PSSetShaderResources(d3d_ctx, 0, 2, srvs);
     ID3D11DeviceContext_PSSetSamplers(d3d_ctx, 0, 1, &smp);
     ID3D11DeviceContext_PSSetConstantBuffers(d3d_ctx, 0, 1, &cbuf);
     ID3D11DeviceContext_Draw(d3d_ctx, 3, 0);
@@ -889,8 +920,6 @@ static const u8 font5x7[95][5] = {
 
 static char osd_text[96];
 static DWORD osd_expire;
-static int osd_active_box;
-static int osd_bx, osd_by, osd_bw, osd_bh;
 static u32 osd_bg[20][VW];
 
 void osd_show(const char *msg, int duration_ms)
@@ -976,6 +1005,24 @@ void osd_restore(void)
     osd_active_box = 0;
 }
 
+static void draw_info_to_scaled(void)
+{
+    int sw = VW * sx;
+    int y0 = 160 * sy, y1 = 208 * sy;
+    int h = 48 * sy;
+    int y, x;
+    if (!scaled || h <= 0 || sw <= 0) return;
+    for (y = y0; y < y1; y++) {
+        int iy = ((y - y0) * INFO_FB_H) / h;
+        int in_osd_y = osd_active_box && (y >= osd_by * sy && y < (osd_by + osd_bh) * sy);
+        u32 *dst = scaled + (size_t)y * sw;
+        for (x = 0; x < sw; x++) {
+            if (in_osd_y && x >= osd_bx * sx && x < (osd_bx + osd_bw) * sx) continue;
+            dst[x] = info_fb[iy][(x * INFO_FB_W) / sw];
+        }
+    }
+}
+
 void present(void)
 {
     HDC dc;
@@ -989,6 +1036,7 @@ void present(void)
         layout_update(); update_title();
     }
     build_scaled();
+    if (mode == MODE_BROWSER) draw_info_to_scaled();
     osd_restore();
     dc = GetDC(hwnd);
     present_dc(dc);

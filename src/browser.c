@@ -126,9 +126,8 @@ static const u8 browser_font[96][8] = {
 /* -----------------------------------------------------------------------
  * CRC32 autonome (polynome IEEE 802.3 / zip : 0xEDB88320)
  * ----------------------------------------------------------------------- */
-static u32 crc32_buf(const u8 *p, size_t n)
+static u32 crc32_update(u32 crc, const u8 *p, size_t n)
 {
-    u32 crc = 0xFFFFFFFFu;
     size_t i;
     for (i = 0; i < n; i++) {
         u32 b = crc ^ p[i];
@@ -137,7 +136,12 @@ static u32 crc32_buf(const u8 *p, size_t n)
             b = (b >> 1) ^ (0xEDB88320u & (u32)(-(int)(b & 1)));
         crc = (crc >> 8) ^ b;
     }
-    return crc ^ 0xFFFFFFFFu;
+    return crc;
+}
+
+static u32 crc32_buf(const u8 *p, size_t n)
+{
+    return crc32_update(0xFFFFFFFFu, p, n) ^ 0xFFFFFFFFu;
 }
 
 /* -----------------------------------------------------------------------
@@ -145,9 +149,10 @@ static u32 crc32_buf(const u8 *p, size_t n)
  * ----------------------------------------------------------------------- */
 typedef struct {
     char name[32];
-    int  type;        /* 0=BASIC, 0x80=MC (tap) ; 0=fichier (dsk) */
+    int  type;        /* 0=BASIC, 0x80=MC */
     int  autorun;     /* 1 si AUTO */
     int  start, end, size;
+    u32  crc;         /* CRC32 des donnees du sous-fichier */
     int  tap_offset;  /* offset dans le .tap pour le boot direct */
 } SubFile;
 
@@ -160,7 +165,8 @@ static u32     bfile_crc;
 static int bzone;
 int        binfo_sel;
 static int binfo_top;
-#define INFO_ROWS 6
+#define INFO_ROWS 7
+u32 info_fb[INFO_FB_H][INFO_FB_W];
 
 /* Etat du renommage inline */
 static int  brename;
@@ -354,10 +360,16 @@ void parse_tap_subs(const char *path)
             memcpy(sf->name, data + name_start, len);
             sf->name[len] = 0;
         }
-        bnsub++;
-        /* Avance apres les donnees */
+        /* Avance apres les donnees et calcule le CRC32 du sous-fichier */
         data_size = sf->size;
         if (data_size < 0) data_size = 0;
+        {
+            size_t data_start = k + 1;
+            size_t avail = (data_start < n) ? (n - data_start) : 0;
+            size_t len = ((size_t)data_size <= avail) ? (size_t)data_size : avail;
+            sf->crc = crc32_buf(data + data_start, len);
+        }
+        bnsub++;
         i = k + 1 + (size_t)data_size;
     }
     free(data);
@@ -380,7 +392,7 @@ static const u8 *dsk_find_sector(const u8 *track, int sector_num)
             int j;
             if (sec != sector_num) { i += 7; continue; }
             /* Cherche data address mark 0xA1 0xA1 0xA1 0xFB */
-            for (j = i + 8; j < 6400 - 4; j++) {
+            for (j = i + 8; j < 6400 - 4 - 256; j++) {
                 if (track[j] == 0xA1 && track[j+1] == 0xA1 && track[j+2] == 0xA1 && track[j+3] == 0xFB)
                     return track + j + 4;
             }
@@ -389,31 +401,45 @@ static const u8 *dsk_find_sector(const u8 *track, int sector_num)
     return NULL;
 }
 
+static const u8 *dsk_read_sector(const u8 *data, size_t n, int tracks, int sides, int raw_track, int sector_num)
+{
+    int side = (raw_track >> 7) & 1;
+    int trk = raw_track & 0x7F;
+    size_t track_off;
+    const u8 *sec;
+    if (side >= sides || trk >= tracks) return NULL;
+    track_off = 256u + (size_t)6400u * (size_t)(tracks * side + trk);
+    if (track_off + 6400u > n) return NULL;
+    sec = dsk_find_sector(data + track_off, sector_num);
+    if (!sec || sec + 256 > data + n) return NULL;
+    return sec;
+}
+
 void parse_dsk_subs(const char *path)
 {
     size_t n;
     u8 *data;
-    int track_num, sector_num, e;
+    int sides, tracks, track_num, sector_num, e;
     bnsub = 0;
     data = file_read(path, &n);
     if (!data) return;
     bfile_crc = crc32_buf(data, n);
+    if (n < 256 || memcmp(data, "MFM_DISK", 8) != 0) { free(data); return; }
+    sides  = (int)(data[8]  | (data[9]  << 8) | (data[10] << 16) | (data[11] << 24));
+    tracks = (int)(data[12] | (data[13] << 8) | (data[14] << 16) | (data[15] << 24));
+    if (sides < 1 || sides > 2 || tracks < 1) { free(data); return; }
 
     /* Repertoire Sedoric : piste 20, secteur 4 */
     track_num = 20;
     sector_num = 4;
 
     while (bnsub < MAX_SUBS) {
-        size_t track_off;
-        const u8 *track, *sec;
+        const u8 *sec;
         int entry_count;
 
         if (track_num == 0 && sector_num == 0) break;
-        track_off = 256u + (size_t)track_num * 6400u;
-        if (track_off + 6400 > n) break;
-        track = data + track_off;
-        sec = dsk_find_sector(track, sector_num);
-        if (!sec || sec + 256 > data + n) break;
+        sec = dsk_read_sector(data, n, tracks, sides, track_num, sector_num);
+        if (!sec) break;
 
         /* oct[0..1] = prochain track/sector ; oct[2] = nbre d'entrees */
         entry_count = sec[2];
@@ -422,7 +448,8 @@ void parse_dsk_subs(const char *path)
             const u8 *entry = sec + 16 + e * 16;
             char name[10], ext[4];
             SubFile *sf;
-            int i;
+            int i, dt, ds;
+            const u8 *dsec;
             if (entry + 16 > sec + 256) break;
             /* Entree invalide : premier octet 0x00 ou 0xFF = fin */
             if (entry[0] == 0xFF || entry[0] == 0x00) break;
@@ -442,12 +469,53 @@ void parse_dsk_subs(const char *path)
                 snprintf(sf->name, sizeof sf->name, "%s.%s", name, ext);
             else
                 snprintf(sf->name, sizeof sf->name, "%s", name);
-            sf->type    = 0;   /* fichier generique Sedoric */
-            sf->autorun = (entry[15] & 0x40) ? 0 : 0; /* flags Sedoric varies */
-            sf->size    = (int)entry[14]; /* en secteurs */
+            sf->type    = 0;
+            sf->autorun = 0;
+            sf->size    = (int)entry[14]; /* repli en secteurs */
             sf->start   = 0;
             sf->end     = 0;
+            sf->crc     = 0;
             sf->tap_offset = 0;
+
+            /* Lecture du descripteur Sedoric pour debut/fin/type/auto/CRC */
+            dt = entry[12];
+            ds = entry[13];
+            dsec = dsk_read_sector(data, n, tracks, sides, dt, ds);
+            if (dsec && dsec[2] == 0xFF) {
+                int nsec = dsec[10] | (dsec[11] << 8);
+                int byte_size;
+                size_t rem;
+                u32 crc = 0xFFFFFFFFu;
+                int desc_guard = 0;
+                sf->type    = (dsec[3] & 0x80) ? 0 : 0x80;
+                sf->autorun = (dsec[3] & 0x01) ? 1 : 0;
+                sf->start   = dsec[4] | (dsec[5] << 8);
+                sf->end     = dsec[6] | (dsec[7] << 8);
+                byte_size   = (sf->end >= sf->start) ? (sf->end - sf->start + 1) : 0;
+                if (byte_size > 0 && (nsec <= 0 || byte_size <= nsec * 256))
+                    sf->size = byte_size;
+                else if (nsec > 0)
+                    sf->size = nsec * 256;
+                rem = (size_t)sf->size;
+                while (dsec && rem > 0 && desc_guard++ < 32) {
+                    int idx;
+                    for (idx = 12; idx + 1 < 256 && rem > 0; idx += 2) {
+                        int st = dsec[idx], ss = dsec[idx + 1];
+                        const u8 *fsec;
+                        size_t chunk;
+                        if ((st == 0 && ss == 0) || (st == 0xFF && ss == 0xFF)) break;
+                        fsec = dsk_read_sector(data, n, tracks, sides, st, ss);
+                        if (!fsec) break;
+                        chunk = (rem > 256) ? 256 : rem;
+                        crc = crc32_update(crc, fsec, chunk);
+                        rem -= chunk;
+                    }
+                    dt = dsec[0]; ds = dsec[1];
+                    if (dt == 0 && ds == 0) break;
+                    dsec = dsk_read_sector(data, n, tracks, sides, dt, ds);
+                }
+                sf->crc = crc ^ 0xFFFFFFFFu;
+            }
             bnsub++;
         }
         /* Chaine vers le secteur suivant */
@@ -615,51 +683,15 @@ void browser_draw(void)
     /* Ligne 18 : separateur panneau infos */
     bput(18, 4, 0, "--------------------------------------");
 
-    /* Ligne 19 : resume infos */
-    if (bnsub == 0) {
-        const char *hint = "";
-        if (nent && bsel < nent && !ents[bsel].dir)
-            hint = (ents[bsel].kind == 3) ? " (pas de donnees .tap)" :
-                   (ents[bsel].kind == 2) ? " (pas de donnees .dsk)" : "";
-        snprintf(line, sizeof line, " (%s%s)",
-                 (nent && bsel < nent && !ents[bsel].dir) ? "aucun sous-fichier" : "selectionnez un fichier",
-                 hint);
-        bput(19, 4, 0, line);
-    } else {
-        snprintf(line, sizeof line, " %d fichier(s)  CRC32:%08lX",
-                 bnsub, (unsigned long)bfile_crc);
-        bput(19, 6, 0, line);
-    }
+    /* Ligne 19 : vide (les infos sont maintenant dans le panneau info) */
+    bput(19, 7, 0, "");
 
-    /* Lignes 20..25 : panneau infos */
-    for (r = 0; r < INFO_ROWS; r++) {
-        int idx = binfo_top + r;
-        int is_sel = (bzone == 1 && idx == binfo_sel);
-        if (idx >= bnsub) { bput(20 + r, 7, 0, ""); continue; }
-        {
-            SubFile *sf = &bsubs[idx];
-            char sfname[32];
-            to_oric_name(sf->name, sfname, sizeof sfname);
-            if (ents[bsel].kind == 3) {
-                /* TAP : affiche type/start/end/size/auto */
-                snprintf(line, sizeof line, " %-12.12s %s $%04X-$%04X %5d %s",
-                    sfname,
-                    sf->type == 0x80 ? "MC   " : "BASIC",
-                    sf->start, sf->end, sf->size,
-                    sf->autorun ? "AUTO" : "    ");
-            } else {
-                /* DSK : affiche nom et nombre de secteurs */
-                snprintf(line, sizeof line, " %-16.16s %4d sect.", sfname, sf->size);
-            }
-            bput(20 + r, is_sel ? 0 : 7, is_sel ? 7 : 0, line);
-        }
-    }
+    /* Lignes 20..25 : panneau infos (rendu en 80 colonnes dans info_fb) */
+    for (r = 0; r < 6; r++)
+        bput(20 + r, 7, 0, "");
+    browser_draw_info();
 
-    /* Ligne 26 : aide contextuelle */
-    if (bzone == 0)
-        bput(26, 7, 0, " ENT:ouvrir F2:renommer DEL:poubelle");
-    else
-        bput(26, 7, 0, " ENT:demarrer haut/bas:nav. TAB:retour");
+    /* Ligne 26 : aide contextuelle dans le panneau info (px 88-95) */
 
     /* Ligne 27 : message / statut / saisie rename */
     if (brename) {
@@ -667,11 +699,142 @@ void browser_draw(void)
         bput(27, 3, 0, line);
     } else {
         char rom_line[64];
-        snprintf(rom_line, sizeof rom_line, "ROM:%.28s  TAB:infos", rn);
+        snprintf(rom_line, sizeof rom_line, "La rom utilisee: %.22s", rn);
         bput(27, 3, 0, bmsg[0] ? bmsg : rom_line);
     }
 }
 
+/* Dessine un caractere de browser_font a sa taille d'origine (6x8) dans info_fb */
+static void draw_orig_char(int x0, int y0, unsigned char ch, u32 fg)
+{
+    const u8 *g;
+    int row, dx;
+    if (ch < 32 || ch > 126) ch = '?';
+    g = browser_font[ch - 32];
+    for (row = 0; row < 8; row++) {
+        u8 bits = g[row];
+        for (dx = 0; dx < 6; dx++) {
+            if ((bits >> (5 - dx)) & 1)
+                info_fb[y0 + row][x0 + dx] = fg;
+        }
+    }
+}
+
+/* Dessine un caractere de browser_font en demi-taille (3x4) dans info_fb */
+static void draw_small_char(int x0, int y0, unsigned char ch, u32 fg)
+{
+    const u8 *g;
+    int row, dx;
+    if (ch < 32 || ch > 126) ch = '?';
+    g = browser_font[ch - 32];
+    /* On echantillonne 1 ligne sur 2 (lignes 0,2,4,6) et 1 pixel sur 2 */
+    for (row = 0; row < 4; row++) {
+        u8 bits = g[row * 2];
+        for (dx = 0; dx < 3; dx++) {
+            /* bits 5,3,1 -> dx 0,1,2 (echantillonnage pair) */
+            if ((bits >> (5 - dx * 2)) & 1)
+                info_fb[y0 + row][x0 + dx] = fg;
+        }
+    }
+}
+
+void browser_draw_info(void)
+{
+    int r, y, x;
+    for (y = 0; y < INFO_FB_H; y++)
+        for (x = 0; x < INFO_FB_W; x++)
+            info_fb[y][x] = pal[0];
+
+    /* ---- px 0-7 : nom fichier + nb programmes en police normale ---- */
+    {
+        char info_line[160];
+        int col;
+        if (nent && bsel < nent && !ents[bsel].dir) {
+            if (bnsub > 0)
+                snprintf(info_line, sizeof info_line,
+                    " %s   %d programme(s)   CRC32:%08lX",
+                    ents[bsel].name, bnsub, (unsigned long)bfile_crc);
+            else {
+                const char *hint =
+                    (ents[bsel].kind == 3) ? " (pas de donnees .tap)" :
+                    (ents[bsel].kind == 2) ? " (pas de donnees .dsk)" : "";
+                snprintf(info_line, sizeof info_line,
+                    " %s   aucun sous-fichier%s", ents[bsel].name, hint);
+            }
+        } else {
+            snprintf(info_line, sizeof info_line, " selectionnez un fichier");
+        }
+        for (col = 0; col < 80 && info_line[col]; col++)
+            draw_orig_char(col * 6, 0, (unsigned char)info_line[col], pal[6]);
+    }
+
+    /* ---- px 8-15 : espace vide (deja noir) ---- */
+
+    /* ---- px 16-23 : entete colonnes en police normale ---- */
+    if (bnsub > 0) {
+        static const char *hdr = " FICHIER                 TYPE   DEBUT  FIN   TAILLE  AUTO  CRC32";
+        int col;
+        for (col = 0; col < 80 && hdr[col]; col++)
+            draw_orig_char(col * 6, 16, (unsigned char)hdr[col], pal[6]);
+    }
+
+    /* ---- px 24-31 : espace vide (deja noir) ---- */
+
+    /* ---- px 32-87 : liste des sous-fichiers (INFO_ROWS lignes de 8px) ---- */
+    for (r = 0; r < INFO_ROWS; r++) {
+        int idx = binfo_top + r;
+        int is_sel = (bzone == 1 && idx == binfo_sel);
+        u32 bg = is_sel ? pal[7] : pal[0];
+        u32 fg = is_sel ? pal[0] : pal[7];
+        int y0 = 32 + r * 8;
+        int dy;
+        for (dy = 0; dy < 8; dy++)
+            for (x = 0; x < INFO_FB_W; x++)
+                info_fb[y0 + dy][x] = bg;
+
+        if (idx < bnsub) {
+            SubFile *sf = &bsubs[idx];
+            char sfname[32], line[96];
+            int col;
+            to_oric_name(sf->name, sfname, sizeof sfname);
+            if ((nent && bsel < nent && ents[bsel].kind == 3) || sf->start || sf->end) {
+                snprintf(line, sizeof line, " %-22.22s  %-5s  $%04X-$%04X  %5d  %-4s  %08lX",
+                    sfname,
+                    sf->type == 0x80 ? "MC   " : "BASIC",
+                    sf->start, sf->end, sf->size,
+                    sf->autorun ? "AUTO" : "    ",
+                    (unsigned long)sf->crc);
+            } else {
+                snprintf(line, sizeof line, " %-22.22s  %4d sect.                       %08lX",
+                    sfname, sf->size, (unsigned long)sf->crc);
+            }
+            for (col = 0; col < 80 && line[col]; col++)
+                draw_orig_char(col * 6, y0, (unsigned char)line[col], fg);
+        }
+    }
+
+    /* ---- px 88-95 : aide en police normale 8px, blanc=touche jaune=fonction ---- */
+    {
+        static const char *help_nav  = " ENT:ouvrir  F2:renommer  DEL:poubelle  TAB:infos";
+        static const char *help_info = " ENT:demarrer  Haut/Bas:nav.  TAB:retour";
+        const char *help = (bzone == 1) ? help_info : help_nav;
+        int col;
+        int in_key = 1; /* 1=avant ':', 0=apres ':' */
+        for (col = 0; col < 80 && help[col]; col++) {
+            u32 color;
+            if (help[col] == ':') {
+                in_key = 0;
+                color = pal[7]; /* blanc sur ':' */
+            } else if (!in_key && help[col] == ' ') {
+                in_key = 1;
+                color = pal[7]; /* espace blanc */
+            } else {
+                color = in_key ? pal[7] : pal[6]; /* blanc=touche  jaune=fonction */
+            }
+            draw_orig_char(col * 6, 88, (unsigned char)help[col], color);
+        }
+    }
+}
 /* -----------------------------------------------------------------------
  * Entree / sortie du navigateur
  * ----------------------------------------------------------------------- */

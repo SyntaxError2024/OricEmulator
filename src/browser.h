@@ -24,9 +24,14 @@ void parse_dsk_subs(const char *path);
 extern int bnsub;
 extern int binfo_sel;
 
+#define INFO_FB_W 480
+#define INFO_FB_H 96
+extern u32 info_fb[INFO_FB_H][INFO_FB_W];
+
 void browser_enter(void);
 void browser_leave_resume(void);
 void browser_draw(void);
+void browser_draw_info(void);
 void browser_key(int sc);
 void browser_jump(char ch);
 
