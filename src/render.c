@@ -556,9 +556,9 @@ static const char hlsl_ps[] =
     "    } else {\n"
     "        col = T(int2(floor(p)));\n"
     "    }\n"
-    "    bool is_info = (c2.x > 0.5 && p.y >= 160.0 && p.y < 208.0 && p.y < c2.y);\n"
+    "    bool is_info = (c2.x > 0.5 && p.y >= 152.0 && p.y < 224.0 && p.y < c2.y);\n"
     "    if (is_info) {\n"
-    "        int2 ip = clamp(int2(floor(float2(p.x * 2.0, (p.y - 160.0) * 2.0))), int2(0, 0), int2(479, 95));\n"
+    "        int2 ip = clamp(int2(floor(float2(p.x * 2.0, (p.y - 152.0) * 2.0))), int2(0, 0), int2(479, 143));\n"
     "        col = info_tex.Load(int3(ip, 0)).rgb;\n"
     "    }\n"
     "\n"
@@ -646,7 +646,7 @@ static int gpu_compile(PFN_D3DCOMPILE_ compile, const char *src, const char *ent
     HRESULT hr = compile(src, strlen(src), "oric.hlsl", NULL, NULL, entry, target, 1 << 15, 0, out, &err);
     if (FAILED(hr)) {
         char msg[2048];
-        snprintf(msg, sizeof msg, "Compilation du shader (%s) impossible :\n%s", target,
+        snprintf(msg, sizeof msg, tr("Shader compilation failed (%s):\n%s"), target,
                  err ? (const char *)ID3D10Blob_GetBufferPointer(err) : "(pas de message)");
         ui_error(msg);
         if (err) ID3D10Blob_Release(err);
@@ -1008,8 +1008,8 @@ void osd_restore(void)
 static void draw_info_to_scaled(void)
 {
     int sw = VW * sx;
-    int y0 = 160 * sy, y1 = 208 * sy;
-    int h = 48 * sy;
+    int y0 = 152 * sy, y1 = 224 * sy;
+    int h = 72 * sy;
     int y, x;
     if (!scaled || h <= 0 || sw <= 0) return;
     for (y = y0; y < y1; y++) {
@@ -1047,25 +1047,25 @@ void update_title(void)
 {
     char t[MAX_PATH + 160];
     const char *what = "BASIC";
-    if (mode == MODE_BROWSER) what = "selecteur";
+    if (mode == MODE_BROWSER) what = tr("file browser");
     else if (disk_on) what = base_name(drv[0].path);
     else if (tape && tape_len && tq_len) {
         static char wb[MAX_PATH + 32];
         snprintf(wb, sizeof wb, "%s", base_name(tape_name));
-        if (tape_parts > 1) snprintf(wb + strlen(wb), sizeof wb - strlen(wb), " (%d parties)", tape_parts);
+        if (tape_parts > 1) snprintf(wb + strlen(wb), sizeof wb - strlen(wb), tr(" (%d parts)"), tape_parts);
         what = wb;
     }
     char tg[200];
     tg[0] = 0;
-    if (turbo) snprintf(tg, sizeof tg, " (TURBO)");
-    if (cfg.cpu_turbo) snprintf(tg + strlen(tg), sizeof tg - strlen(tg), " (CPU x%d)", cfg.cpu_mult);
-    if (paused) snprintf(tg + strlen(tg), sizeof tg - strlen(tg), " (PAUSE)");
+    if (turbo) snprintf(tg, sizeof tg, "%s", tr(" (TURBO)"));
+    if (cfg.cpu_turbo) snprintf(tg + strlen(tg), sizeof tg - strlen(tg), tr(" (CPU x%d)"), cfg.cpu_mult);
+    if (paused) snprintf(tg + strlen(tg), sizeof tg - strlen(tg), "%s", tr(" (PAUSED)"));
     if (note[0]) snprintf(tg + strlen(tg), sizeof tg - strlen(tg), " - %s", note);
     if (show_stats)
         snprintf(t, sizeof t, "Oric Atmos - %s%s  %s", what, tg, stats_str);
     else
-        snprintf(t, sizeof t, "Oric Atmos - %s%s  [F1 selecteur | F11 NMI | F12 reset | Alt+Entree plein ecran | filtre: %s | rendu: %s]",
-                 what, tg, filter_names[cfg.filter], use_gpu ? "D3D11" : "GDI");
+        snprintf(t, sizeof t, tr("Oric Atmos - %s%s  [%s | F11 NMI | F12 reset | Alt+Enter fullscreen | filter: %s | renderer: %s]"),
+                 what, tg, tr("File browser\tF1"), filter_name(cfg.filter), use_gpu ? "D3D11" : "GDI");
     if (hwnd) SetWindowTextA(hwnd, t);
 }
 
@@ -1102,7 +1102,7 @@ void set_window_step(int st)
     frame_extra(&fw, &fh);
     step_dims(st, &w, &h);
     SetWindowPos(hwnd, NULL, 0, 0, w + fw, h + fh, SWP_NOMOVE | SWP_NOZORDER);
-    snprintf(t, sizeof t, "Zoom x%d (%dx%d)", st, w, h);
+    snprintf(t, sizeof t, tr("Zoom x%d (%dx%d)"), st, w, h);
     show_note(t);
 }
 
@@ -1115,7 +1115,7 @@ void set_aspect_ratio(int enable_43)
     } else {
         layout_update();
     }
-    show_note(cfg.aspect_43 ? "Format 4:3 (CRT)" : "Format 1:1 (Pixel-Perfect)");
+    show_note(tr(cfg.aspect_43 ? "Aspect ratio 4:3 (CRT)" : "Aspect ratio 1:1 (Pixel-Perfect)"));
 }
 
 void show_note(const char *msg)
@@ -1128,7 +1128,7 @@ void show_note(const char *msg)
 
 void ui_error(const char *msg)
 {
-    MessageBoxA(hwnd, msg, "Oric", MB_OK | MB_ICONERROR);
+    MessageBoxA(hwnd, msg, tr("Oric"), MB_OK | MB_ICONERROR);
 }
 
 #else
@@ -1151,6 +1151,6 @@ int step_fit(int W, int H)
     return best;
 }
 void set_aspect_ratio(int enable_43) { cfg.aspect_43 = enable_43; }
-void ui_error(const char *msg) { fprintf(stderr, "ERREUR: %s\n", msg); }
+void ui_error(const char *msg) { fprintf(stderr, tr("ERRO: %s\n"), msg); }
 
 #endif

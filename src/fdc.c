@@ -1,6 +1,7 @@
 #include "fdc.h"
 #include "bus.h"
 #include "cpu.h"
+#include "render.h"
 
 Drive drv[4];
 Fdc fdc;
@@ -46,15 +47,124 @@ int scan_track(u8 *tp, SecInfo *out, int max)
     return cnt;
 }
 
+#ifdef _WIN32
+static u32 save_path_hash(const char *path)
+{
+    u32 hash = 2166136261u;
+    while (*path) {
+        unsigned char c = (unsigned char)*path++;
+        if (c == '/') c = '\\';
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        hash = (hash ^ c) * 16777619u;
+    }
+    return hash;
+}
+
+static int make_save_path(const char *source, char out[MAX_PATH])
+{
+    const char *base = base_name(source), *dot = strrchr(base, '.');
+    size_t dir_len = strlen(cfg.save_dir), base_len = strlen(base), fixed, available;
+    const char *sep = (dir_len && cfg.save_dir[dir_len - 1] != '\\' && cfg.save_dir[dir_len - 1] != '/') ? "\\" : "";
+    size_t ext_len = (dot && dot != base) ? strlen(dot) : 0;
+    u32 hash = save_path_hash(source);
+    if (!dir_len) return 0;
+    fixed = dir_len + strlen(sep) + 9;
+    if (fixed >= MAX_PATH) return 0;
+    available = MAX_PATH - fixed - 1;
+    if (base_len > available) {
+        if (ext_len >= available) return 0;
+        base_len = available - ext_len;
+        if (snprintf(out, MAX_PATH, "%s%s%08X_%.*s%s", cfg.save_dir, sep, (unsigned)hash,
+                     (int)base_len, base, dot && dot != base ? dot : "") >= MAX_PATH)
+            return 0;
+    } else if (snprintf(out, MAX_PATH, "%s%s%08X_%s", cfg.save_dir, sep, (unsigned)hash, base) >= MAX_PATH) {
+        return 0;
+    }
+    return 1;
+}
+
+static int is_save_copy_path(const char *path)
+{
+    char dir[MAX_PATH], candidate[MAX_PATH];
+    const char *name;
+    size_t n, i;
+    if (!cfg.save_dir[0]) return 0;
+    snprintf(dir, sizeof dir, "%s", cfg.save_dir);
+    n = strlen(dir);
+    while (n && (dir[n - 1] == '\\' || dir[n - 1] == '/')) dir[--n] = 0;
+    for (i = 0; i < n; i++) {
+        if (dir[i] == '/') dir[i] = '\\';
+        if (dir[i] >= 'A' && dir[i] <= 'Z') dir[i] = (char)(dir[i] + ('a' - 'A'));
+    }
+    {
+        snprintf(candidate, sizeof candidate, "%s", path);
+        for (i = 0; candidate[i]; i++) {
+            if (candidate[i] == '/') candidate[i] = '\\';
+            if (candidate[i] >= 'A' && candidate[i] <= 'Z') candidate[i] = (char)(candidate[i] + ('a' - 'A'));
+        }
+        if (strncmp(candidate, dir, n) != 0 || candidate[n] != '\\') return 0;
+        name = base_name(candidate);
+    }
+    if (strlen(name) < 9 || name[8] != '_') return 0;
+    for (i = 0; i < 8; i++)
+        if (!((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f')))
+            return 0;
+    return 1;
+}
+
+static int write_save_copy(Drive *d)
+{
+    FILE *f;
+    DWORD attr;
+    size_t written;
+    int close_result;
+    if (!d->save_path[0] || _stricmp(d->path, d->save_path) == 0) return 1;
+    attr = GetFileAttributesA(cfg.save_dir);
+    if (attr == INVALID_FILE_ATTRIBUTES && !CreateDirectoryA(cfg.save_dir, NULL))
+        goto failed;
+    attr = GetFileAttributesA(cfg.save_dir);
+    if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) goto failed;
+    f = fopen(d->save_path, "wb");
+    if (!f) goto failed;
+    written = fwrite(d->img, 1, d->size, f);
+    close_result = fclose(f);
+    if (written != d->size || close_result != 0) {
+        DeleteFileA(d->save_path);
+        goto failed;
+    }
+    snprintf(d->path, MAX_PATH, "%s", d->save_path);
+    d->saved_copy = 1;
+    show_note(tr("Disk save copy created"));
+    return 1;
+failed:
+    d->writable = 0;
+    ui_error(tr("Could not create disk save copy in the selected folder; disk writes have been disabled."));
+    return 0;
+}
+#endif
+
 static void disk_flush(Drive *d, size_t off, size_t len)
 {
     FILE *f;
     if (!d->writable || off + len > d->size) return;
+#ifdef _WIN32
+    if (!write_save_copy(d)) return;
+#endif
     f = fopen(d->path, "r+b");
-    if (!f) return;
-    fseek(f, (long)off, SEEK_SET);
-    fwrite(d->img + off, 1, len, f);
-    fclose(f);
+    if (!f || fseek(f, (long)off, SEEK_SET) != 0 || fwrite(d->img + off, 1, len, f) != len) {
+        if (f) fclose(f);
+#ifdef _WIN32
+        d->writable = 0;
+        ui_error(tr("Could not write the disk save copy; disk writes have been disabled."));
+#endif
+        return;
+    }
+    if (fclose(f) != 0) {
+#ifdef _WIN32
+        d->writable = 0;
+        ui_error(tr("Could not write the disk save copy; disk writes have been disabled."));
+#endif
+    }
 }
 
 void drive_eject(int i)
@@ -66,32 +176,86 @@ void drive_eject(int i)
 int drive_load(int i, const char *path)
 {
     size_t sz;
-    u8 *b = file_read(path, &sz);
+    const char *load_path = path;
+    char save_path[MAX_PATH] = "";
+    int saved_copy = 0;
+    u8 *b;
     int sides, tracks, geom;
-    if (!b) { ui_error("Impossible de lire la disquette."); return 0; }
+ #ifdef _WIN32
+    if (cfg.save_dir[0]) {
+        if (is_save_copy_path(path)) {
+            snprintf(save_path, sizeof save_path, "%s", path);
+            saved_copy = 1;
+        } else {
+            DWORD attr;
+            if (!make_save_path(path, save_path)) {
+                ui_error(tr("Could not create a disk save path. Choose a shorter folder."));
+                return 0;
+            }
+            attr = GetFileAttributesA(save_path);
+            if (attr != INVALID_FILE_ATTRIBUTES) {
+                if (attr & FILE_ATTRIBUTE_DIRECTORY) {
+                    ui_error(tr("Could not read disk image."));
+                    return 0;
+                }
+                load_path = save_path;
+                saved_copy = 1;
+            }
+        }
+    }
+ #endif
+    b = file_read(load_path, &sz);
+    if (!b) { ui_error(tr("Could not read disk image.")); return 0; }
     if (sz < 256 || memcmp(b, "MFM_DISK", 8) != 0) {
         free(b);
-        ui_error("Format de disquette non supporte (image Oric MFM_DISK requise).");
+        ui_error(tr("Unsupported disk image format (expected Oric MFM_DISK)."));
         return 0;
     }
     sides  = (int)(b[8]  | (b[9]  << 8) | (b[10] << 16) | (b[11] << 24));
     tracks = (int)(b[12] | (b[13] << 8) | (b[14] << 16) | (b[15] << 24));
     geom   = (int)(b[16] | (b[17] << 8) | (b[18] << 16) | (b[19] << 24));
     (void)geom;
-    if (sides < 1 || sides > 2 || tracks < 1) { free(b); ui_error("En-tete de disquette invalide."); return 0; }
+    if (sides < 1 || sides > 2 || tracks < 1) { free(b); ui_error(tr("Invalid disk image header.")); return 0; }
     if (sz < 256 + (size_t)6400 * sides * tracks) {
         tracks = (int)((sz - 256) / ((size_t)6400 * sides));
-        if (tracks < 1) { free(b); ui_error("Image de disquette tronquee."); return 0; }
+        if (tracks < 1) { free(b); ui_error(tr("Truncated disk image.")); return 0; }
     }
     drive_eject(i);
     drv[i].img = b; drv[i].size = sz; drv[i].sides = sides; drv[i].tracks = tracks; drv[i].loaded = 1;
-    snprintf(drv[i].path, MAX_PATH, "%s", path);
+    snprintf(drv[i].path, MAX_PATH, "%s", load_path);
+    snprintf(drv[i].source_path, MAX_PATH, "%s", path);
+    snprintf(drv[i].save_path, MAX_PATH, "%s", save_path);
+    drv[i].saved_copy = saved_copy;
 #ifdef _WIN32
-    drv[i].writable = cfg.writable_disks && !(GetFileAttributesA(path) & FILE_ATTRIBUTE_READONLY);
+    {
+        DWORD attr = GetFileAttributesA(load_path);
+        drv[i].writable = cfg.writable_disks &&
+            (saved_copy ? attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_READONLY) : 1);
+    }
 #else
     drv[i].writable = cfg.writable_disks;
 #endif
     return 1;
+}
+
+void drive_update_save_paths(void)
+{
+#ifdef _WIN32
+    int i;
+    for (i = 0; i < 4; i++) {
+        char path[MAX_PATH];
+        if (!drv[i].loaded) continue;
+        if (!cfg.save_dir[0]) {
+            drv[i].save_path[0] = 0;
+        } else if (is_save_copy_path(drv[i].source_path)) {
+            snprintf(drv[i].save_path, MAX_PATH, "%s", drv[i].source_path);
+        } else if (make_save_path(drv[i].source_path, path)) {
+            snprintf(drv[i].save_path, MAX_PATH, "%s", path);
+        } else {
+            ui_error(tr("Could not create a disk save path. Choose a shorter folder."));
+        }
+    }
+#endif
 }
 
 void fdc_reset(void)

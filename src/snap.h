@@ -29,6 +29,8 @@ int  snap_save(const char *path);
 int  snap_load(const char *path);
 
 #ifdef _WIN32
+enum { PATH_SCREENSHOTS, PATH_SNAPSHOTS, PATH_DISK_SAVES };
+void choose_storage_folder(int kind);
 void do_screenshot(void);
 void snap_scan(void);
 void do_snapshot_save(void);

@@ -29,7 +29,8 @@ typedef uint32_t u32;
 typedef int8_t   s8;
 
 #define NFILTERS 7
-extern const char *filter_names[NFILTERS];
+
+enum { APP_LANG_ENGLISH, APP_LANG_FRENCH };
 
 typedef struct {
     char rom[MAX_PATH];        /* ROM BASIC par defaut (vide = recherche auto)   */
@@ -51,7 +52,8 @@ typedef struct {
     int  filter, k_aa;               /* filtre de mise a l'echelle (F4 = suivant) */
     int  fast_tape, fast_disk, k_fast;   /* acceleration K7 / disquette (F6 : les deux) */
     int  k_pause, k_shot, k_snap, k_snapload;   /* pause, capture d'ecran, snapshot */
-    char shot_dir[MAX_PATH], snap_dir[MAX_PATH];  /* dossiers captures / snapshots */
+    char shot_dir[MAX_PATH], snap_dir[MAX_PATH], save_dir[MAX_PATH];  /* output folders */
+    int  language;
     int  renderer;                   /* 0 = auto (GPU si possible), 1 = Direct3D 11, 2 = GDI (CPU) */
     int  cpu_turbo, cpu_mult, k_cputurbo;   /* turbo CPU a cadence IRQ d'origine (F5), facteur */
 } Config;
@@ -61,6 +63,8 @@ extern char exe_dir[MAX_PATH], ini_path[MAX_PATH];
 extern int dbg_on;
 
 void dbg_log(const char *fmt, ...);
+const char *tr(const char *english);
+const char *filter_name(int filter);
 void ui_error(const char *msg);
 void settings_load(void);
 void settings_save(void);

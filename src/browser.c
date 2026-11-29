@@ -165,7 +165,7 @@ static u32     bfile_crc;
 static int bzone;
 int        binfo_sel;
 static int binfo_top;
-#define INFO_ROWS 7
+#define INFO_ROWS 11
 u32 info_fb[INFO_FB_H][INFO_FB_W];
 
 /* Etat du renommage inline */
@@ -309,7 +309,7 @@ void rom_scan(void)
 void switch_rom(const char *path)
 {
     int had_disk = disk_on;
-    if (rom_assign(path) != 1) { ui_error("ROM BASIC invalide (16384 octets attendus)."); return; }
+    if (rom_assign(path) != 1) { ui_error(tr("Invalid BASIC ROM (expected 16384 bytes).")); return; }
     snprintf(cfg.rom, MAX_PATH, "%s", path);
     settings_save();
     capture_font();
@@ -633,14 +633,13 @@ void browser_draw(void)
 {
     char line[MAX_PATH + 32];
     int r, i;
-    const char *rn = cfg.rom[0] ? base_name(cfg.rom) : "(aucune)";
     memset(&bram[0xBB80], 0x20, 1120);
 
     /* Ligne 0 : en-tete */
-    bput(0, 7, 4, " ORIC ATMOS  -  SELECTEUR DE FICHIERS");
+    bput(0, 7, 4, tr(" ORIC ATMOS  -  FILE SELECTOR"));
 
     /* Ligne 1 : chemin */
-    if (!bdir[0]) snprintf(line, sizeof line, "(lecteurs)");
+    if (!bdir[0]) snprintf(line, sizeof line, "%s", tr("(drives)"));
     else {
         size_t n = strlen(bdir);
         char safe[MAX_PATH];
@@ -680,28 +679,15 @@ void browser_draw(void)
         }
     }
 
-    /* Ligne 18 : separateur panneau infos */
+    /* Ligne 18 : separateur avant le panneau d'informations */
     bput(18, 4, 0, "--------------------------------------");
-
-    /* Ligne 19 : vide (les infos sont maintenant dans le panneau info) */
-    bput(19, 7, 0, "");
-
-    /* Lignes 20..25 : panneau infos (rendu en 80 colonnes dans info_fb) */
-    for (r = 0; r < 6; r++)
-        bput(20 + r, 7, 0, "");
     browser_draw_info();
 
-    /* Ligne 26 : aide contextuelle dans le panneau info (px 88-95) */
-
-    /* Ligne 27 : message / statut / saisie rename */
+    /* Ligne 18 : message / statut / saisie rename */
     if (brename) {
-        snprintf(line, sizeof line, "Renommer: %s_", brename_buf);
-        bput(27, 3, 0, line);
-    } else {
-        char rom_line[64];
-        snprintf(rom_line, sizeof rom_line, "La rom utilisee: %.22s", rn);
-        bput(27, 3, 0, bmsg[0] ? bmsg : rom_line);
-    }
+        snprintf(line, sizeof line, tr("Rename: %s_"), brename_buf);
+        bput(18, 3, 0, line);
+    } else if (bmsg[0]) bput(18, 3, 0, bmsg);
 }
 
 /* Dessine un caractere de browser_font a sa taille d'origine (6x8) dans info_fb */
@@ -752,17 +738,17 @@ void browser_draw_info(void)
         if (nent && bsel < nent && !ents[bsel].dir) {
             if (bnsub > 0)
                 snprintf(info_line, sizeof info_line,
-                    " %s   %d programme(s)   CRC32:%08lX",
+                    tr(" %s   %d program(s)   CRC32:%08lX"),
                     ents[bsel].name, bnsub, (unsigned long)bfile_crc);
             else {
                 const char *hint =
-                    (ents[bsel].kind == 3) ? " (pas de donnees .tap)" :
-                    (ents[bsel].kind == 2) ? " (pas de donnees .dsk)" : "";
+                    (ents[bsel].kind == 3) ? tr(" (no .tap data)") :
+                    (ents[bsel].kind == 2) ? tr(" (no .dsk data)") : "";
                 snprintf(info_line, sizeof info_line,
-                    " %s   aucun sous-fichier%s", ents[bsel].name, hint);
+                    " %s   %s%s", ents[bsel].name, tr("No subfiles"), hint);
             }
         } else {
-            snprintf(info_line, sizeof info_line, " selectionnez un fichier");
+            snprintf(info_line, sizeof info_line, "%s", tr(" select a file"));
         }
         for (col = 0; col < 80 && info_line[col]; col++)
             draw_orig_char(col * 6, 0, (unsigned char)info_line[col], pal[6]);
@@ -772,7 +758,7 @@ void browser_draw_info(void)
 
     /* ---- px 16-23 : entete colonnes en police normale ---- */
     if (bnsub > 0) {
-        static const char *hdr = " FICHIER                 TYPE   DEBUT  FIN   TAILLE  AUTO  CRC32";
+        const char *hdr = tr(" FILE                    TYPE   START  END   SIZE   AUTO  CRC32");
         int col;
         for (col = 0; col < 80 && hdr[col]; col++)
             draw_orig_char(col * 6, 16, (unsigned char)hdr[col], pal[6]);
@@ -780,7 +766,7 @@ void browser_draw_info(void)
 
     /* ---- px 24-31 : espace vide (deja noir) ---- */
 
-    /* ---- px 32-87 : liste des sous-fichiers (INFO_ROWS lignes de 8px) ---- */
+    /* ---- px 32-119 : liste des sous-fichiers (INFO_ROWS lignes de 8px) ---- */
     for (r = 0; r < INFO_ROWS; r++) {
         int idx = binfo_top + r;
         int is_sel = (bzone == 1 && idx == binfo_sel);
@@ -805,7 +791,7 @@ void browser_draw_info(void)
                     sf->autorun ? "AUTO" : "    ",
                     (unsigned long)sf->crc);
             } else {
-                snprintf(line, sizeof line, " %-22.22s  %4d sect.                       %08lX",
+                snprintf(line, sizeof line, tr(" %-22.22s  %4d sectors                       %08lX"),
                     sfname, sf->size, (unsigned long)sf->crc);
             }
             for (col = 0; col < 80 && line[col]; col++)
@@ -813,10 +799,10 @@ void browser_draw_info(void)
         }
     }
 
-    /* ---- px 88-95 : aide en police normale 8px, blanc=touche jaune=fonction ---- */
+    /* ---- px 120-127 : aide en police normale 8px, blanc=touche jaune=fonction ---- */
     {
-        static const char *help_nav  = " ENT:ouvrir  F2:renommer  DEL:poubelle  TAB:infos";
-        static const char *help_info = " ENT:demarrer  Haut/Bas:nav.  TAB:retour";
+        const char *help_nav  = tr(" ENTER:open  F2:rename  DEL:delete  TAB:info");
+        const char *help_info = tr(" ENTER:run  Up/Down:nav.  TAB:back");
         const char *help = (bzone == 1) ? help_info : help_nav;
         int col;
         int in_key = 1; /* 1=avant ':', 0=apres ':' */
@@ -831,8 +817,20 @@ void browser_draw_info(void)
             } else {
                 color = in_key ? pal[7] : pal[6]; /* blanc=touche  jaune=fonction */
             }
-            draw_orig_char(col * 6, 88, (unsigned char)help[col], color);
+            draw_orig_char(col * 6, 120, (unsigned char)help[col], color);
         }
+    }
+
+    /* ---- px 128-135 : espace vide entre l'aide et la ROM ---- */
+
+    /* ---- px 136-143 : ROM active en police normale 8px ---- */
+    {
+        char rom_line[64];
+        int col;
+        const char *rn = cfg.rom[0] ? base_name(cfg.rom) : "(aucune)";
+        snprintf(rom_line, sizeof rom_line, tr("ROM in use: %.22s"), rn);
+        for (col = 0; col < 80 && rom_line[col]; col++)
+            draw_orig_char(col * 6, 136, (unsigned char)rom_line[col], pal[5]);
     }
 }
 /* -----------------------------------------------------------------------
@@ -924,15 +922,15 @@ static void browser_select(void)
                         bram[0xB400 + (c2 + 0x20) * 8 + row] = browser_font[c2][row];
             }
             machine_running = 0;
-            snprintf(bmsg, sizeof bmsg, "ROM par defaut: %.30s", e->name);
+            snprintf(bmsg, sizeof bmsg, tr("Default ROM: %.30s"), e->name);
         } else if (kind == 2) {
             snprintf(cfg.mdrom, MAX_PATH, "%s", path);
             settings_save();
-            snprintf(bmsg, sizeof bmsg, "ROM disque: %.32s", e->name);
-        } else snprintf(bmsg, sizeof bmsg, "ROM invalide");
+            snprintf(bmsg, sizeof bmsg, tr("Disk ROM: %.32s"), e->name);
+        } else snprintf(bmsg, sizeof bmsg, "%s", tr("Invalid ROM."));
         browser_draw();
     } else if (e->kind == 2) {
-        if (!have_disk) { ui_error("ROM Microdisc (microdis.rom) introuvable."); return; }
+        if (!have_disk) { ui_error(tr("ROM Microdisc (microdis.rom) not found.")); return; }
         if (drive_load(0, path)) { settings_save(); boot_machine(1, 0); }
     } else {
         if (tape_load(path)) { settings_save(); boot_machine(0, 1); }
@@ -940,7 +938,7 @@ static void browser_select(void)
 }
 
 /* -----------------------------------------------------------------------
- * Boot direct sur un sous-fichier .tap
+ * Lancement direct d'un sous-fichier .tap ou .dsk
  * ----------------------------------------------------------------------- */
 static void boot_on_subfile(void)
 {
@@ -951,16 +949,23 @@ static void boot_on_subfile(void)
     if (!nent || bsel >= nent || ents[bsel].dir) return;
     snprintf(path, sizeof path, "%s%s", bdir, ents[bsel].name);
     if (ents[bsel].kind == 3) {
-        /* TAP : charge le fichier et positionne la tete de lecture */
+        /* TAP : charge et positionne la tete sur le sous-fichier choisi */
         if (tape_load(path)) {
             snprintf(cfg.lastfile, MAX_PATH, "%s", ents[bsel].name);
             settings_save();
+            pending_run = sf->type == 0 && !sf->autorun;
+            boot_machine(0, 1);
             tape_pos = (size_t)sf->tap_offset;
-            boot_machine(0, 0); /* sans autotape : l'utilisateur a choisi manuellement */
         }
-    } else {
-        snprintf(bmsg, sizeof bmsg, "boot direct non supporte pour .dsk");
-        browser_draw();
+    } else if (ents[bsel].kind == 2) {
+        char command[64];
+        if (!have_disk) { ui_error(tr("ROM Microdisc (microdis.rom) not found.")); return; }
+        if (!drive_load(0, path)) return;
+        snprintf(cfg.lastfile, MAX_PATH, "%s", ents[bsel].name);
+        settings_save();
+        boot_machine(1, 0);
+        snprintf(command, sizeof command, sf->type == 0x80 ? "LOAD\"%s\"\r" : "RUN\"%s\"\r", sf->name);
+        type_str(command, 2400000);
     }
 }
 
@@ -985,9 +990,9 @@ static void rename_confirm(void)
     snprintf(new_path, sizeof new_path, "%s%s", bdir, brename_buf);
     if (MoveFileA(old_path, new_path)) {
         snprintf(blast, MAX_PATH, "%s", brename_buf);
-        snprintf(bmsg, sizeof bmsg, "Renomme: %.34s", brename_buf);
+        snprintf(bmsg, sizeof bmsg, tr("Rename: %.34s"), brename_buf);
     } else {
-        snprintf(bmsg, sizeof bmsg, "Echec du renommage");
+        snprintf(bmsg, sizeof bmsg, "%s", tr("Rename failed"));
     }
 #else
     char old_path[MAX_PATH * 2], new_path[MAX_PATH * 2];
@@ -996,9 +1001,9 @@ static void rename_confirm(void)
     snprintf(new_path, sizeof new_path, "%s%s", bdir, brename_buf);
     if (rename(old_path, new_path) == 0) {
         snprintf(blast, MAX_PATH, "%s", brename_buf);
-        snprintf(bmsg, sizeof bmsg, "Renomme: %.34s", brename_buf);
+        snprintf(bmsg, sizeof bmsg, tr("Rename: %.34s"), brename_buf);
     } else {
-        snprintf(bmsg, sizeof bmsg, "Echec du renommage");
+        snprintf(bmsg, sizeof bmsg, "%s", tr("Rename failed"));
     }
 #endif
     brename = 0;
@@ -1048,17 +1053,17 @@ static void delete_to_trash(void)
         op.pFrom  = buf;
         op.fFlags = (FILEOP_FLAGS)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT);
         if (SHFileOperationA(&op) == 0) {
-            snprintf(bmsg, sizeof bmsg, "Supprime: %.32s", ents[bsel].name);
+            snprintf(bmsg, sizeof bmsg, tr("Deleted: %.32s"), ents[bsel].name);
         } else {
-            snprintf(bmsg, sizeof bmsg, "Echec de la suppression");
+            snprintf(bmsg, sizeof bmsg, "%s", tr("Delete failed"));
         }
     }
 #else
     /* Linux : suppression directe (pas de corbeille portable sans libgio) */
     if (remove(path) == 0)
-        snprintf(bmsg, sizeof bmsg, "Supprime: %.32s", ents[bsel].name);
+        snprintf(bmsg, sizeof bmsg, tr("Deleted: %.32s"), ents[bsel].name);
     else
-        snprintf(bmsg, sizeof bmsg, "Echec de la suppression");
+        snprintf(bmsg, sizeof bmsg, "%s", tr("Delete failed"));
 #endif
     if (bsel > 0) bsel--;
     snprintf(blast, MAX_PATH, nent > 0 ? ents[bsel < nent ? bsel : 0].name : "");

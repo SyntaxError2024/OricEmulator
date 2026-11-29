@@ -12,7 +12,7 @@ OBJDIR      := obj
 CFLAGS      := -O2 -UUNICODE -U_UNICODE
 LDFLAGS     := -mwindows -s
 LDLIBS      := -lgdi32 -lwinmm -lshell32 -luser32
-TEST_LDLIBS := -lwinmm -lgdi32 -lm
+TEST_LDLIBS := -lwinmm -lgdi32 -lshell32 -lm
 
 # Détection de l'OS (Windows vs Linux / Unix)
 ifeq ($(OS),Windows_NT)
@@ -82,16 +82,19 @@ TEST_SOURCES := src/common.c src/bus.c src/cpu.c src/via.c src/ay.c src/keyboard
 
 all: $(TARGET)
 
+$(OBJDIR):
+	$(MKDIR_OBJ)
+
+$(OBJECTS) $(RESOBJ): | $(OBJDIR)
+
 $(TARGET): $(OBJECTS) $(RESOBJ)
 	$(KILL_EXE)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(OBJDIR)/%.o: src/%.c
-	$(MKDIR_OBJ)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(RESOBJ): res/res.rc
-	$(MKDIR_OBJ)
 	$(WINDRES) $< -O coff -o $@
 
 test: $(TEST_TARGET)

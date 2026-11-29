@@ -186,20 +186,20 @@ int snap_load(const char *path)
     FILE *f = fopen(path, "rb");
     u8 *rb = NULL, *vb = NULL, *ab = NULL, *fb2 = NULL;
     int ok = 0, i;
-    if (!f) { ui_error("Snapshot illisible."); return 0; }
+    if (!f) { ui_error(tr("Snapshot unreadable.")); return 0; }
     if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "ORICSNAP", 8) != 0 || h.ver != SNAP_VER ||
         h.sz_via != sizeof via || h.sz_ay != sizeof ay || h.sz_fdc != sizeof fdc || h.sz_misc != sizeof m) {
-        fclose(f); ui_error("Snapshot invalide ou cree par une autre version de l'emulateur."); return 0;
+        fclose(f); ui_error(tr("Invalid snapshot or created by another emulator version.")); return 0;
     }
     if (h.rom_crc != crc32_buf(0, rom_basic, sizeof rom_basic) ||
         (have_disk && h.drom_crc && h.drom_crc != crc32_buf(0, rom_disk, (size_t)rom_disk_size))) {
-        fclose(f); ui_error("Ce snapshot a ete cree avec d'autres ROM (BASIC ou disque) : changez de ROM puis recommencez."); return 0;
+        fclose(f); ui_error(tr("This snapshot was created with different ROMs (BASIC or disk). Select the matching ROMs and try again.")); return 0;
     }
     rb = (u8 *)malloc(sizeof ram); vb = (u8 *)malloc(sizeof via); ab = (u8 *)malloc(sizeof ay); fb2 = (u8 *)malloc(sizeof fdc);
     if (rb && vb && ab && fb2 && fread(&m, sizeof m, 1, f) == 1 && fread(rb, 1, sizeof ram, f) == sizeof ram &&
         fread(vb, sizeof via, 1, f) == 1 && fread(ab, sizeof ay, 1, f) == 1 && fread(fb2, sizeof fdc, 1, f) == 1) ok = 1;
     fclose(f);
-    if (!ok) { free(rb); free(vb); free(ab); free(fb2); ui_error("Snapshot tronque."); return 0; }
+    if (!ok) { free(rb); free(vb); free(ab); free(fb2); ui_error(tr("Truncated snapshot.")); return 0; }
 
     if (h.tape[0] && (!tape || _stricmp(tape_name, h.tape) != 0)) tape_load(h.tape);
     for (i = 0; i < 4; i++)
@@ -259,20 +259,51 @@ static void stamp_now(char *out, int n)
     snprintf(out, (size_t)n, "%04d%02d%02d_%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 }
 
+void choose_storage_folder(int kind)
+{
+    char chosen[MAX_PATH];
+    const char *title, *message;
+    char *destination;
+    switch (kind) {
+    case PATH_SCREENSHOTS:
+        title = tr("Screenshot folder");
+        message = tr("Screenshot folder updated");
+        destination = cfg.shot_dir;
+        break;
+    case PATH_SNAPSHOTS:
+        title = tr("Snapshot folder");
+        message = tr("Snapshot folder updated");
+        destination = cfg.snap_dir;
+        break;
+    case PATH_DISK_SAVES:
+        title = tr("Disk save copies folder");
+        message = tr("Disk save folder updated; future disk writes will use it.");
+        destination = cfg.save_dir;
+        break;
+    default:
+        return;
+    }
+    if (!choose_folder(title, chosen)) return;
+    snprintf(destination, MAX_PATH, "%s", chosen);
+    if (kind == PATH_DISK_SAVES) drive_update_save_paths();
+    settings_save();
+    show_note(message);
+}
+
 void do_screenshot(void)
 {
     char game[64], ts[32], path[MAX_PATH * 2];
     if (!cfg.shot_dir[0]) {
         char chosen[MAX_PATH];
-        if (!choose_folder("Dossier des captures d'ecran", chosen)) return;
+        if (!choose_folder(tr("Screenshot folder"), chosen)) return;
         snprintf(cfg.shot_dir, MAX_PATH, "%s", chosen);
         settings_save();
     }
     ensure_dir(cfg.shot_dir);
     game_name(game, sizeof game); stamp_now(ts, sizeof ts);
     snprintf(path, sizeof path, "%s\\%s_%s.png", cfg.shot_dir, game, ts);
-    if (png_save(path, (sx >= 1 && sx <= 10) ? sx : 1)) show_note("Capture d'ecran enregistree");
-    else { cfg.shot_dir[0] = 0; settings_save(); ui_error("Impossible d'ecrire la capture : dossier invalide. Il sera redemande."); }
+    if (png_save(path, (sx >= 1 && sx <= 10) ? sx : 1)) show_note(tr("Screenshot saved"));
+    else { cfg.shot_dir[0] = 0; settings_save(); ui_error(tr("Could not save screenshot; the selected folder is invalid.")); }
 }
 
 static int snap_cmp(const void *a, const void *b) { return strcmp((const char *)b, (const char *)a); }
@@ -300,23 +331,23 @@ void snap_scan(void)
 void do_snapshot_save(void)
 {
     char game[64], ts[32], path[MAX_PATH * 2];
-    if (mode != MODE_RUN) { show_note("Snapshot : lancez d'abord un programme"); return; }
+    if (mode != MODE_RUN) { show_note(tr("Start a program before saving a snapshot.")); return; }
     ensure_dir(cfg.snap_dir);
     game_name(game, sizeof game); stamp_now(ts, sizeof ts);
     snprintf(path, sizeof path, "%s\\%s_%s.osn", cfg.snap_dir, game, ts);
-    if (snap_save(path)) show_note("Snapshot enregistre");
-    else ui_error("Impossible d'ecrire le snapshot (dossier invalide ?).");
+    if (snap_save(path)) show_note(tr("Snapshot saved"));
+    else ui_error(tr("Could not save snapshot to the selected folder."));
 }
 
 void do_snapshot_load(const char *path)
 {
-    if (snap_load(path)) { kbd_clear(); show_note("Snapshot charge"); }
+    if (snap_load(path)) { kbd_clear(); show_note(tr("Snapshot loaded")); }
 }
 
 void do_snapshot_load_last(void)
 {
     snap_scan();
     if (snap_count) do_snapshot_load(snap_list[0]);
-    else show_note("Aucun snapshot pour ce jeu");
+    else show_note(tr("No snapshots for this game"));
 }
 #endif
