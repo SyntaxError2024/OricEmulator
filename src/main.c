@@ -17,7 +17,7 @@
 enum {
     IDM_BROWSER = 100, IDM_ASPECT, IDM_HARD, IDM_NMI, IDM_FULL, IDM_CRT, IDM_GLOW, IDM_FLICK, IDM_TURBO,
     IDM_LOADSND, IDM_AZERTY, IDM_REWIND, IDM_STATS, IDM_QUIT, IDM_CPUTURBO, IDM_GPU, IDM_LOG, IDM_FASTTAPE, IDM_FASTDISK, IDM_PAUSE, IDM_SHOT, IDM_SNAPSAVE, IDM_SNAPLAST,
-    IDM_LANG_EN, IDM_LANG_FR, IDM_PATH_SHOTS, IDM_PATH_SNAPS, IDM_PATH_SAVES,
+    IDM_LANG_EN, IDM_LANG_FR, IDM_PATH_SHOTS, IDM_PATH_SNAPS, IDM_PATH_SAVES, IDM_SETTINGS,
     IDM_VOL = 200, IDM_MULT = 250, IDM_SIZE = 300, IDM_FILTER = 400, IDM_ROM = 500, IDM_SNAP = 600
 };
 
@@ -56,6 +56,135 @@ static void handle_files(char names[][MAX_PATH], int n)
         } else ui_error(tr("Invalid ROM."));
     }
     if (did) settings_save();
+}
+
+enum {
+    IDC_SET_LANG = 1001, IDC_SET_SHOT, IDC_SET_SNAP, IDC_SET_SAVE, IDC_SET_TAPE,
+    IDC_SET_BROWSE_SHOT, IDC_SET_BROWSE_SNAP, IDC_SET_BROWSE_SAVE, IDC_SET_BROWSE_TAPE
+};
+
+static int set_dlg_done, set_dlg_ok;
+
+static void browse_into_edit(HWND dlg, int edit_id)
+{
+    char path[MAX_PATH] = "";
+    BROWSEINFOA bi;
+    LPITEMIDLIST pidl;
+    GetDlgItemTextA(dlg, edit_id, path, MAX_PATH);
+    memset(&bi, 0, sizeof bi);
+    bi.hwndOwner = dlg;
+    bi.lpszTitle = tr("Select folder");
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    pidl = SHBrowseForFolderA(&bi);
+    if (pidl) {
+        if (SHGetPathFromIDListA(pidl, path)) SetDlgItemTextA(dlg, edit_id, path);
+        CoTaskMemFree(pidl);
+    }
+}
+
+static LRESULT CALLBACK SettingsDlgProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    (void)l;
+    switch (m) {
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDC_SET_BROWSE_SHOT: browse_into_edit(h, IDC_SET_SHOT); return 0;
+        case IDC_SET_BROWSE_SNAP: browse_into_edit(h, IDC_SET_SNAP); return 0;
+        case IDC_SET_BROWSE_SAVE: browse_into_edit(h, IDC_SET_SAVE); return 0;
+        case IDC_SET_BROWSE_TAPE: browse_into_edit(h, IDC_SET_TAPE); return 0;
+        case IDOK:     set_dlg_ok = 1; set_dlg_done = 1; return 0;
+        case IDCANCEL: set_dlg_ok = 0; set_dlg_done = 1; return 0;
+        }
+        break;
+    case WM_CLOSE:
+        set_dlg_ok = 0; set_dlg_done = 1;
+        return 0;
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+
+static void show_settings_dialog(HWND parent)
+{
+    static int reg = 0;
+    WNDCLASSA wc;
+    HWND dlg, cb;
+    HFONT hf = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    RECT pr;
+    int W = 460, H = 240, x, y, i;
+    const char *labels[4];
+    const char *vals[4];
+    int eids[4] = { IDC_SET_SHOT, IDC_SET_SNAP, IDC_SET_SAVE, IDC_SET_TAPE };
+    int bids[4] = { IDC_SET_BROWSE_SHOT, IDC_SET_BROWSE_SNAP, IDC_SET_BROWSE_SAVE, IDC_SET_BROWSE_TAPE };
+    MSG msg;
+
+    if (!reg) {
+        memset(&wc, 0, sizeof wc);
+        wc.lpfnWndProc = SettingsDlgProc;
+        wc.hInstance = GetModuleHandleA(NULL);
+        wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = "OricSettingsDlg";
+        RegisterClassA(&wc);
+        reg = 1;
+    }
+    GetWindowRect(parent, &pr);
+    x = pr.left + ((pr.right - pr.left) - W) / 2;
+    y = pr.top + ((pr.bottom - pr.top) - H) / 2;
+    dlg = CreateWindowExA(WS_EX_DLGMODALFRAME, "OricSettingsDlg", tr("Settings"),
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, W, H, parent, NULL, GetModuleHandleA(NULL), NULL);
+    if (!dlg) return;
+
+    CreateWindowA("STATIC", tr("Language:"), WS_CHILD | WS_VISIBLE, 14, 16, 120, 20, dlg, NULL, NULL, NULL);
+    cb = CreateWindowA("COMBOBOX", "", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_TABSTOP,
+        145, 13, 180, 100, dlg, (HMENU)(UINT_PTR)IDC_SET_LANG, NULL, NULL);
+    SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)tr("English"));
+    SendMessageA(cb, CB_ADDSTRING, 0, (LPARAM)tr("French"));
+    SendMessageA(cb, CB_SETCURSEL, cfg.language == APP_LANG_FRENCH ? 1 : 0, 0);
+
+    labels[0] = tr("Screenshots:"); vals[0] = cfg.shot_dir;
+    labels[1] = tr("Snapshots:");   vals[1] = cfg.snap_dir;
+    labels[2] = tr("Disk saves:");  vals[2] = cfg.save_dir;
+    labels[3] = tr("Tape saves:");  vals[3] = cfg.tape_dir;
+    for (i = 0; i < 4; i++) {
+        int ry = 48 + i * 32;
+        CreateWindowA("STATIC", labels[i], WS_CHILD | WS_VISIBLE, 14, ry + 3, 125, 20, dlg, NULL, NULL, NULL);
+        CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", vals[i], WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
+            145, ry, 255, 22, dlg, (HMENU)(UINT_PTR)eids[i], NULL, NULL);
+        CreateWindowA("BUTTON", "...", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            406, ry, 32, 22, dlg, (HMENU)(UINT_PTR)bids[i], NULL, NULL);
+    }
+    CreateWindowA("BUTTON", tr("OK"), WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
+        268, 180, 80, 26, dlg, (HMENU)(UINT_PTR)IDOK, NULL, NULL);
+    CreateWindowA("BUTTON", tr("Cancel"), WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        358, 180, 80, 26, dlg, (HMENU)(UINT_PTR)IDCANCEL, NULL, NULL);
+
+    for (HWND c = GetWindow(dlg, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        SendMessageA(c, WM_SETFONT, (WPARAM)hf, TRUE);
+
+    EnableWindow(parent, FALSE);
+    ShowWindow(dlg, SW_SHOW);
+    set_dlg_done = 0; set_dlg_ok = 0;
+    while (!set_dlg_done && GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageA(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+    if (set_dlg_ok) {
+        int sel = (int)SendMessageA(cb, CB_GETCURSEL, 0, 0);
+        cfg.language = (sel == 1) ? APP_LANG_FRENCH : APP_LANG_ENGLISH;
+        GetDlgItemTextA(dlg, IDC_SET_SHOT, cfg.shot_dir, MAX_PATH);
+        GetDlgItemTextA(dlg, IDC_SET_SNAP, cfg.snap_dir, MAX_PATH);
+        GetDlgItemTextA(dlg, IDC_SET_SAVE, cfg.save_dir, MAX_PATH);
+        GetDlgItemTextA(dlg, IDC_SET_TAPE, cfg.tape_dir, MAX_PATH);
+        settings_save();
+        update_title();
+        if (mode == MODE_BROWSER) browser_draw();
+        show_note(tr("Settings saved"));
+    }
+    EnableWindow(parent, TRUE);
+    DestroyWindow(dlg);
+    SetForegroundWindow(parent);
 }
 
 static void run_command(int id)
@@ -115,6 +244,7 @@ static void run_command(int id)
     case IDM_PATH_SHOTS: choose_storage_folder(PATH_SCREENSHOTS); break;
     case IDM_PATH_SNAPS: choose_storage_folder(PATH_SNAPSHOTS); break;
     case IDM_PATH_SAVES: choose_storage_folder(PATH_DISK_SAVES); break;
+    case IDM_SETTINGS: show_settings_dialog(hwnd); break;
     case IDM_FASTTAPE:
         cfg.fast_tape = !cfg.fast_tape;
         show_note(tr(cfg.fast_tape ? "Tape acceleration: ON" : "Tape acceleration: OFF"));
@@ -179,7 +309,7 @@ static void run_command(int id)
 
 static void show_context_menu(int x, int y)
 {
-    HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), vol = CreatePopupMenu(), mu = CreatePopupMenu(), fl = CreatePopupMenu(), rm = CreatePopupMenu(), sn = CreatePopupMenu(), settings = CreatePopupMenu(), langs = CreatePopupMenu();
+    HMENU m = CreatePopupMenu(), sz = CreatePopupMenu(), vol = CreatePopupMenu(), mu = CreatePopupMenu(), fl = CreatePopupMenu(), rm = CreatePopupMenu(), sn = CreatePopupMenu();
     MONITORINFO mi;
     char t[64];
     int st, i, fw, fh, maxw, maxh, id, a, b;
@@ -205,11 +335,11 @@ static void show_context_menu(int x, int y)
     for (i = 0; i < rom_count; i++)
         AppendMenuA(rm, MF_STRING | CHK(_stricmp(rom_list[i], cfg.rom) == 0), IDM_ROM + i, base_name(rom_list[i]));
     if (!rom_count) AppendMenuA(rm, MF_STRING | MF_GRAYED, 0, tr("No ROMs in roms\\"));
-    AppendMenuA(m, MF_STRING, IDM_BROWSER, tr("File browser\tF1"));
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)rm, tr("ROM (restarts the machine)"));
-    AppendMenuA(m, MF_STRING, IDM_HARD, tr("Hard reset\tF12"));
-    AppendMenuA(m, MF_STRING, IDM_NMI, tr("Soft reset (NMI)\tF11"));
-    AppendMenuA(m, MF_STRING, IDM_REWIND, tr("Rewind tape\tF3"));
+    for (i = 0; i < 4; i++) {
+        snprintf(t, sizeof t, "x%d", mult_list[i]);
+        AppendMenuA(mu, MF_STRING | CHK(cfg.cpu_mult == mult_list[i]), IDM_MULT + i, t);
+    }
+    for (i = 0; i < NFILTERS; i++) AppendMenuA(fl, MF_STRING | CHK(cfg.filter == i), IDM_FILTER + i, filter_name(i));
     snap_scan();
     AppendMenuA(sn, MF_STRING, IDM_SNAPSAVE, tr("Save snapshot\tInsert"));
     AppendMenuA(sn, MF_STRING | (snap_count ? 0 : MF_GRAYED), IDM_SNAPLAST, tr("Load last snapshot\tHome"));
@@ -221,42 +351,44 @@ static void show_context_menu(int x, int y)
         AppendMenuA(sn, MF_STRING, IDM_SNAP + i, t);
     }
     if (!snap_count) AppendMenuA(sn, MF_STRING | MF_GRAYED, 0, tr("No snapshots for this game"));
-    AppendMenuA(m, MF_STRING | CHK(paused), IDM_PAUSE, tr("Pause\tF7"));
-    AppendMenuA(m, MF_STRING, IDM_SHOT, tr("Take screenshot (PNG)\tF8"));
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)sn, tr("Snapshots (latest for this game)"));
+
+    /* Tape / Disk / ROM */
+    AppendMenuA(m, MF_STRING, IDM_BROWSER, tr("File browser\tF1"));
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)rm, tr("ROM (restarts the machine)"));
+    AppendMenuA(m, MF_STRING, IDM_REWIND, tr("Rewind tape\tF3"));
+    AppendMenuA(m, MF_STRING | CHK(cfg.fast_tape), IDM_FASTTAPE, tr("Tape acceleration (instant loading)\tF6"));
+    AppendMenuA(m, MF_STRING | CHK(cfg.fast_disk), IDM_FASTDISK, tr("Disk acceleration (turbo during access)\tF6"));
+    AppendMenuA(m, MF_STRING | CHK(cfg.loadsnd), IDM_LOADSND, tr("Tape/disk loading sound"));
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+
+    /* Machine / CPU / Memory */
+    AppendMenuA(m, MF_STRING | CHK(paused), IDM_PAUSE, tr("Pause\tF7"));
+    AppendMenuA(m, MF_STRING, IDM_HARD, tr("Hard reset\tF12"));
+    AppendMenuA(m, MF_STRING, IDM_NMI, tr("Soft reset (NMI)\tF11"));
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)sn, tr("Snapshots (latest for this game)"));
+    AppendMenuA(m, MF_STRING | CHK(cfg.cpu_turbo), IDM_CPUTURBO, tr("CPU turbo (original IRQ rate)\tF5"));
+    AppendMenuA(m, MF_POPUP, (UINT_PTR)mu, tr("   CPU turbo factor"));
+    AppendMenuA(m, MF_STRING | CHK(turbo), IDM_TURBO, tr("Full turbo (everything accelerated)\tF10"));
+    AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+
+    /* Display / Video */
+    AppendMenuA(m, MF_STRING, IDM_SHOT, tr("Take screenshot (PNG)\tF8"));
     AppendMenuA(m, MF_STRING | CHK(fullscreen), IDM_FULL, tr("Fullscreen\tAlt+Enter"));
     AppendMenuA(m, MF_STRING | CHK(cfg.aspect_43), IDM_ASPECT, tr("Aspect ratio 4:3 (CRT)\tAlt+A"));
     AppendMenuA(m, MF_POPUP | (fullscreen ? MF_GRAYED : 0), (UINT_PTR)sz, tr("Window size"));
     AppendMenuA(m, MF_STRING | CHK(cfg.scanlines), IDM_CRT, tr("CRT effect (scanlines)\tF2"));
     AppendMenuA(m, MF_STRING | CHK(cfg.crt_glow), IDM_GLOW, tr("   Glow"));
     AppendMenuA(m, MF_STRING | CHK(cfg.crt_flicker), IDM_FLICK, tr("   Flicker"));
-    for (i = 0; i < NFILTERS; i++) AppendMenuA(fl, MF_STRING | CHK(cfg.filter == i), IDM_FILTER + i, filter_name(i));
     AppendMenuA(m, MF_POPUP, (UINT_PTR)fl, tr("Scaling filter\tF4"));
     AppendMenuA(m, MF_STRING | CHK(use_gpu), IDM_GPU, tr("GPU rendering (Direct3D 11)"));
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+
+    /* Audio / Input / System */
     AppendMenuA(m, MF_POPUP, (UINT_PTR)vol, tr("Volume"));
-    AppendMenuA(m, MF_STRING | CHK(cfg.loadsnd), IDM_LOADSND, tr("Tape/disk loading sound"));
     AppendMenuA(m, MF_STRING | CHK(cfg.azerty), IDM_AZERTY, tr("AZERTY keyboard layout"));
-    for (i = 0; i < 4; i++) {
-        snprintf(t, sizeof t, "x%d", mult_list[i]);
-        AppendMenuA(mu, MF_STRING | CHK(cfg.cpu_mult == mult_list[i]), IDM_MULT + i, t);
-    }
-    AppendMenuA(m, MF_STRING | CHK(cfg.cpu_turbo), IDM_CPUTURBO, tr("CPU turbo (original IRQ rate)\tF5"));
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)mu, tr("   CPU turbo factor"));
-    AppendMenuA(m, MF_STRING | CHK(cfg.fast_tape), IDM_FASTTAPE, tr("Tape acceleration (instant loading)\tF6"));
-    AppendMenuA(m, MF_STRING | CHK(cfg.fast_disk), IDM_FASTDISK, tr("Disk acceleration (turbo during access)\tF6"));
-    AppendMenuA(m, MF_STRING | CHK(turbo), IDM_TURBO, tr("Full turbo (everything accelerated)\tF10"));
     AppendMenuA(m, MF_STRING | CHK(show_stats), IDM_STATS, tr("Statistics (title bar)\tF9"));
     AppendMenuA(m, MF_STRING | CHK(dbg_on), IDM_LOG, tr("Diagnostic log (oric.log)"));
-    AppendMenuA(langs, MF_STRING | CHK(cfg.language == APP_LANG_ENGLISH), IDM_LANG_EN, tr("English"));
-    AppendMenuA(langs, MF_STRING | CHK(cfg.language == APP_LANG_FRENCH), IDM_LANG_FR, tr("French"));
-    AppendMenuA(settings, MF_POPUP, (UINT_PTR)langs, tr("Language"));
-    AppendMenuA(settings, MF_SEPARATOR, 0, NULL);
-    AppendMenuA(settings, MF_STRING, IDM_PATH_SHOTS, tr("Screenshots folder..."));
-    AppendMenuA(settings, MF_STRING, IDM_PATH_SNAPS, tr("Snapshots folder..."));
-    AppendMenuA(settings, MF_STRING, IDM_PATH_SAVES, tr("Disk save copies folder..."));
-    AppendMenuA(m, MF_POPUP, (UINT_PTR)settings, tr("Settings"));
+    AppendMenuA(m, MF_STRING, IDM_SETTINGS, tr("Settings..."));
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
     AppendMenuA(m, MF_STRING, IDM_QUIT, tr("Quit"));
     SetForegroundWindow(hwnd);

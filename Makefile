@@ -11,7 +11,7 @@ OBJDIR      := obj
 
 CFLAGS      := -O2 -UUNICODE -U_UNICODE
 LDFLAGS     := -mwindows -s
-LDLIBS      := -lgdi32 -lwinmm -lshell32 -luser32
+LDLIBS      := -lgdi32 -lwinmm -lshell32 -luser32 -lole32
 TEST_LDLIBS := -lwinmm -lgdi32 -lshell32 -lm
 
 # Détection de l'OS (Windows vs Linux / Unix)
