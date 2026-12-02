@@ -6,7 +6,8 @@
 typedef struct {
     u8 *img; size_t size;
     int sides, tracks, loaded, writable;
-    char path[MAX_PATH];
+    int saved_copy;
+    char path[MAX_PATH], source_path[MAX_PATH], save_path[MAX_PATH];
 } Drive;
 
 extern Drive drv[4];
@@ -47,5 +48,6 @@ int  md_irq(void);
 void md_control(u8 v);
 int  drive_load(int i, const char *path);
 void drive_eject(int i);
+void drive_update_save_paths(void);
 
 #endif /* FDC_H */

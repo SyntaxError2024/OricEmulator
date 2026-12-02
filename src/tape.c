@@ -46,13 +46,13 @@ int tape_load(const char *path)
         if (part == 0) snprintf(cur, sizeof cur, "%s", path);
         else snprintf(cur, sizeof cur, "%.*s.ta%d", baselen, path, next++);
         b = file_read(cur, &n);
-        if (!b) { if (part == 0) { ui_error("Impossible de lire la K7 (.tap)."); return 0; } break; }
+        if (!b) { if (part == 0) { ui_error(tr("Could not read the tape (.tap).")); return 0; } break; }
         nb = (u8 *)realloc(all, total + n);
         if (!nb) { free(b); free(all); return 0; }
         all = nb; memcpy(all + total, b, n); total += n; free(b);
         tape_parts++;
     }
-    if (total < 8) { free(all); ui_error("K7 trop courte ou invalide."); return 0; }
+    if (total < 8) { free(all); ui_error(tr("Tape image is too short or invalid.")); return 0; }
     free(tape);
     tape = all; tape_len = total; tape_pos = 0; n = total;
     snprintf(tape_name, MAX_PATH, "%s", path);

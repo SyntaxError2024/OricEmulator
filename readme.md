@@ -28,6 +28,9 @@ A lightweight, high-performance Oric-1 and Oric Atmos emulator written in pure C
 
 Pressing **ESC** inside the emulator opens the built-in file explorer and ROM selector menu.
 
+### Settings and languages
+Right-click inside the emulator and open **Settings** to choose English (the default) or French, and to select folders for screenshots, snapshots, and saved disk copies. Writable disk images are copied to the selected save folder on their first write; the original disk image is left unchanged.
+
 ### Supported ROM Variations (`roms/`)
 - **Atmos & Oric-1:** Authentic original system ROMs.
 - **Fastboot / Slowboot:** Skip or perform memory checks on startup.

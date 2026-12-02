@@ -333,6 +333,75 @@ int main(void)
             fdc_run(200);
             CHECK(!fdc.busy && fdc.intrq, "FDC : commande terminee + INTRQ");
         }
+#ifdef _WIN32
+        {
+            char temp_dir[MAX_PATH], temp_file[MAX_PATH], root[MAX_PATH] = "", save_dir[MAX_PATH] = "";
+            char source[MAX_PATH] = "", saved_copy[MAX_PATH], old_save_dir[MAX_PATH];
+            FILE *image_file;
+            u8 *original, *copy;
+            size_t original_size, copy_size;
+            int sent = 0, prepared = 0, root_created = 0, save_dir_created = 0, old_writable;
+            int root_len, save_dir_len, source_len;
+            DWORD temp_len = GetTempPathA(MAX_PATH, temp_dir);
+            if (temp_len && temp_len < (DWORD)MAX_PATH && GetTempFileNameA(temp_dir, "ori", 0, temp_file) &&
+                DeleteFileA(temp_file) && CreateDirectoryA(temp_file, NULL)) {
+                root_created = 1;
+                root_len = snprintf(root, sizeof root, "%s", temp_file);
+                save_dir_len = snprintf(save_dir, sizeof save_dir, "%s\\saves", root);
+                source_len = snprintf(source, sizeof source, "%s\\original.dsk", root);
+                if (root_len >= 0 && root_len < (int)sizeof root && save_dir_len >= 0 &&
+                    save_dir_len < (int)sizeof save_dir && source_len >= 0 && source_len < (int)sizeof source)
+                    save_dir_created = CreateDirectoryA(save_dir, NULL) ? 1 : 0;
+                image_file = save_dir_created ? fopen(source, "wb") : NULL;
+                if (image_file) {
+                    size_t written = fwrite(img, 1, sizeof img, image_file);
+                    int close_result = fclose(image_file);
+                    prepared = written == sizeof img && close_result == 0;
+                } else prepared = 0;
+            }
+            CHECK(prepared, "FDC disk-save test fixture created");
+            if (prepared) {
+                snprintf(old_save_dir, sizeof old_save_dir, "%s", cfg.save_dir);
+                old_writable = cfg.writable_disks;
+                snprintf(cfg.save_dir, sizeof cfg.save_dir, "%s", save_dir);
+                cfg.writable_disks = 1;
+                memset(d, 0, sizeof *d);
+                CHECK(drive_load(0, source) && drv[0].writable &&
+                      _stricmp(drv[0].path, source) == 0 && drv[0].save_path[0],
+                      "writable disk loads its source and prepares a separate save path");
+                if (drv[0].loaded) {
+                    fdc_reset();
+                    fdc.drive = 0; fdc.side = 0; fdc.trk = 0; fdc.sec = 1;
+                    fdc_cmd(0xA0);
+                    fdc_run(4000);
+                    for (sent = 0; sent < 256; sent++) {
+                        if (!fdc.drq) fdc_run(32);
+                        if (!fdc.drq) break;
+                        fdc_write(3, 0xA5);
+                        fdc_run(32);
+                    }
+                    snprintf(saved_copy, sizeof saved_copy, "%s", drv[0].path);
+                    original = file_read(source, &original_size);
+                    copy = file_read(saved_copy, &copy_size);
+                    CHECK(sent == 256 && original && copy && original_size > 400 && copy_size > 400 &&
+                          original[400] == 0 && copy[400] == 0xA5 &&
+                          strncmp(saved_copy, save_dir, strlen(save_dir)) == 0,
+                          "FDC writes a separate disk copy and leaves the original unchanged");
+                    free(original);
+                    free(copy);
+                    drive_eject(0);
+                    DeleteFileA(saved_copy);
+                }
+                snprintf(cfg.save_dir, sizeof cfg.save_dir, "%s", old_save_dir);
+                cfg.writable_disks = old_writable;
+            }
+            if (root_created) {
+                if (source[0]) DeleteFileA(source);
+                if (save_dir_created && save_dir[0]) RemoveDirectoryA(save_dir);
+                RemoveDirectoryA(root);
+            }
+        }
+#endif
         disk_on = 0;
     }
     /* AY : onde carree */

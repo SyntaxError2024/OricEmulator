@@ -25,7 +25,7 @@ extern int bnsub;
 extern int binfo_sel;
 
 #define INFO_FB_W 480
-#define INFO_FB_H 96
+#define INFO_FB_H 144
 extern u32 info_fb[INFO_FB_H][INFO_FB_W];
 
 void browser_enter(void);
