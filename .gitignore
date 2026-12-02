@@ -1,4 +1,9 @@
+/.vscode
 /obj
-/snapshots
+
+/Snapshots
+/Saves
+/Screenshots
+
 /oric.log
 /settings.ini
