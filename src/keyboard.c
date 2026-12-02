@@ -2,8 +2,8 @@
 
 int rom_is_azerty, rom_numpad_shift;
 u8 keyrows[8];
-static int phys_lshift;
-static u8 vshift_rows[8];
+static int phys_lshift, phys_ctrl;
+static u8 vshift_rows[8], vctrl_rows[8];
 
 int sc_to_oric(int sc)
 {
@@ -37,6 +37,7 @@ int sc_to_oric(int sc)
     case 0x36: return KY_RSHIFT;
     case 0x38: case 0xE038: return KY_FUNCT;
     case 0x39: return KY_SPACE;
+    case 0x3A: return KY_T | KF_CTRL;
     case 0xE048: return KY_UP; case 0xE04B: return KY_LEFT; case 0xE04D: return KY_RIGHT; case 0xE050: return KY_DOWN;
     case 0xE053: return KY_DEL;
     /* Pave numerique : chiffres 0..9 (quel que soit Verr. Num.) */
@@ -50,24 +51,35 @@ int sc_to_oric(int sc)
 
 void key_set(int key, int down)
 {
-    int base = key & ~KF_SHIFT, r = (base >> 8) & 7, vs = 0, i;
+    int base = key & ~(KF_SHIFT | KF_CTRL), r = (base >> 8) & 7, vs = 0, vc = 0, i;
     u8 m = (u8)(base & 255);
     if (!key) return;
     if (base == KY_LSHIFT) phys_lshift = down != 0;
+    if (base == KY_CTRL)   phys_ctrl = down != 0;
     if (key & KF_SHIFT) {
         if (down) vshift_rows[r] |= m;
         else      vshift_rows[r] &= (u8)~m;
     }
+    if (key & KF_CTRL) {
+        if (down) vctrl_rows[r] |= m;
+        else      vctrl_rows[r] &= (u8)~m;
+    }
     if (down) keyrows[r] |= m;
     else      keyrows[r] &= (u8)~m;
-    for (i = 0; i < 8; i++) if (vshift_rows[i]) { vs = 1; break; }
+    for (i = 0; i < 8; i++) {
+        if (vshift_rows[i]) vs = 1;
+        if (vctrl_rows[i])  vc = 1;
+    }
     if (phys_lshift || vs) keyrows[KY_LSHIFT >> 8] |= (u8)(KY_LSHIFT & 255);
     else                   keyrows[KY_LSHIFT >> 8] &= (u8)~(KY_LSHIFT & 255);
+    if (phys_ctrl || vc)   keyrows[KY_CTRL >> 8]   |= (u8)(KY_CTRL & 255);
+    else                   keyrows[KY_CTRL >> 8]   &= (u8)~(KY_CTRL & 255);
 }
 
 void kbd_clear(void)
 {
     memset(keyrows, 0, sizeof keyrows);
-    phys_lshift = 0;
+    phys_lshift = phys_ctrl = 0;
     memset(vshift_rows, 0, sizeof vshift_rows);
+    memset(vctrl_rows, 0, sizeof vctrl_rows);
 }

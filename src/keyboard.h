@@ -8,6 +8,7 @@ extern u8 keyrows[8];
 
 #define K(r, m) (((r) << 8) | (m))
 #define KF_SHIFT 0x1000
+#define KF_CTRL  0x2000
 enum {
     KY_3 = K(0,0x80), KY_X = K(0,0x40), KY_1 = K(0,0x20), KY_V = K(0,0x08), KY_5 = K(0,0x04), KY_N = K(0,0x02), KY_7 = K(0,0x01),
     KY_D = K(1,0x80), KY_Q = K(1,0x40), KY_ESC = K(1,0x20), KY_F = K(1,0x08), KY_R = K(1,0x04), KY_T = K(1,0x02), KY_J = K(1,0x01),

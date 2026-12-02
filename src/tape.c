@@ -1,4 +1,5 @@
 #include "tape.h"
+#include "render.h"
 #include "via.h"
 
 u8 *tape;
@@ -9,6 +10,10 @@ int pending_run;
 long hook_frame;
 char tape_name[MAX_PATH];
 int tape_parts;
+static u8 *rec_buf;
+static size_t rec_len, rec_cap;
+static int rec_cy, rec_state, rec_bit;
+static u8 rec_byte;
 
 int gen_state, gen_phase, gen_bit, gen_leader, gen_curbit, gen_gapbytes, gen_isgap, gen_gap_used;
 size_t gen_pos, gen_gap_at;
@@ -130,6 +135,7 @@ void gen_stop(void)
 void tape_tick(int cy)
 {
     if (!tape_motor) return;
+    rec_cy += cy;
     if (!gen_state) {
         if (cfg.fast_tape && tape && tape_pos < tape_len) { gen_idle += cy; if (gen_idle > 30000) gen_start(); }
         return;
@@ -147,4 +153,74 @@ void tape_tick(int cy)
             gen_curbit = gen_bit_value(); gen_phase = 0;
         }
     }
+}
+
+static void rec_push(u8 b)
+{
+    if (rec_len >= rec_cap) {
+        size_t nc = rec_cap ? rec_cap * 2 : 4096;
+        u8 *nb = (u8 *)realloc(rec_buf, nc);
+        if (!nb) return;
+        rec_buf = nb; rec_cap = nc;
+    }
+    rec_buf[rec_len++] = b;
+}
+
+void tape_rec_edge(int level)
+{
+    int dt, bit;
+    if (!level) return;
+    dt = rec_cy;
+    rec_cy = 0;
+    if (dt < 200 || dt > 1500) return;
+    bit = (dt < 560) ? 1 : 0;
+    switch (rec_state) {
+    case 0: /* attente bit de start (0) */
+        if (bit == 0) { rec_state = 1; rec_bit = 0; rec_byte = 0; }
+        break;
+    case 1: /* 8 bits de donnees LSB-first */
+        if (bit) rec_byte |= (u8)(1 << rec_bit);
+        if (++rec_bit >= 8) rec_state = 2;
+        break;
+    case 2: /* bit de parite */
+        rec_state = 3;
+        break;
+    case 3: /* bit de stop (1) */
+        if (bit == 1) { rec_push(rec_byte); rec_state = 0; }
+        else { rec_state = 1; rec_bit = 0; rec_byte = 0; }
+        break;
+    }
+}
+
+void tape_rec_flush(void)
+{
+    char name[64] = "tape", path[MAX_PATH], note[128];
+    size_t i = 0;
+    int n = 0, suffix = 1;
+    FILE *f;
+    if (rec_len > 0 && cfg.tape_dir[0]) {
+        CreateDirectoryA(cfg.tape_dir, NULL);
+        while (i < rec_len && rec_buf[i] == 0x16) i++;
+        if (i + 10 < rec_len && rec_buf[i] == 0x24) {
+            i += 10;
+            while (i < rec_len && rec_buf[i] != 0 && n < (int)sizeof(name) - 1) {
+                char c = (char)rec_buf[i++];
+                if (c < 32 || c > 126 || strchr("\\/:*?\"<>|", c)) c = '_';
+                name[n++] = c;
+            }
+            while (n > 0 && name[n - 1] == ' ') n--;
+            if (n > 0) name[n] = 0;
+        }
+        snprintf(path, MAX_PATH, "%s\\%s.tap", cfg.tape_dir, name);
+        while (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES && suffix < 1000)
+            snprintf(path, MAX_PATH, "%s\\%s_%d.tap", cfg.tape_dir, name, suffix++);
+        f = fopen(path, "wb");
+        if (f) {
+            fwrite(rec_buf, 1, rec_len, f);
+            fclose(f);
+            snprintf(note, sizeof note, tr("Tape saved: %s.tap"), name);
+            show_note(note);
+        }
+    }
+    rec_len = 0; rec_state = 0; rec_cy = 0;
 }

@@ -517,6 +517,14 @@ int main(void)
         CHECK(rom_assign("roms/atmos_azerty_fastboot_number.rom") == 1 && rom_is_azerty && !rom_numpad_shift,
               "ROM AZERTY number : pas de Shift automatique sur le pave numerique");
         rom_numpad_shift = 0;
+
+        CHECK(sc_to_oric(0x3A) == (KY_T | KF_CTRL), "CapsLock -> CTRL+T");
+        key_set(sc_to_oric(0x3A), 1);
+        CHECK((keyrows[KY_T >> 8] & (KY_T & 255)) != 0 && (keyrows[KY_CTRL >> 8] & (KY_CTRL & 255)) != 0,
+              "CapsLock appuye : T et CTRL actifs dans la matrice");
+        key_set(sc_to_oric(0x3A), 0);
+        CHECK((keyrows[KY_T >> 8] & (KY_T & 255)) == 0 && (keyrows[KY_CTRL >> 8] & (KY_CTRL & 255)) == 0,
+              "CapsLock relache : T et CTRL relaches dans la matrice");
     }
 
     printf(fails ? "\n%d echec(s)\n" : "\ntous les tests passent\n", fails);

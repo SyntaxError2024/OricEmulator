@@ -29,5 +29,7 @@ void gen_start(void);
 void gen_stop(void);
 void gen_halt(void);
 void tape_set_level(int l);
+void tape_rec_edge(int level);
+void tape_rec_flush(void);
 
 #endif /* TAPE_H */

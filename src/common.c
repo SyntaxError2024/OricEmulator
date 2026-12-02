@@ -246,6 +246,7 @@ void settings_save(void)
     ini_put("Paths", "screenshots", cfg.shot_dir);
     ini_put("Paths", "snapshots", cfg.snap_dir);
     ini_put("Paths", "disk_saves", cfg.save_dir);
+    ini_put("Paths", "tape_recordings", cfg.tape_dir);
     ini_put("Oric", "language", cfg.language == APP_LANG_FRENCH ? "french" : "english");
     ini_puti("Debug", "log", dbg_on, 0);
     ini_puti("Oric", "cpu_turbo_factor", cfg.cpu_mult, 0);
@@ -297,6 +298,7 @@ void settings_load(void)
         ini_str("Paths", "snapshots", def, cfg.snap_dir, MAX_PATH);
         snprintf(def, sizeof def, "%s/saves", exe_dir);
         ini_str("Paths", "disk_saves", def, cfg.save_dir, MAX_PATH);
+        ini_str("Paths", "tape_recordings", def, cfg.tape_dir, MAX_PATH);
     }
     ini_str("Oric", "language", "english", t, sizeof t);
     cfg.language = (_stricmp(t, "french") == 0 || _stricmp(t, "fr") == 0) ? APP_LANG_FRENCH : APP_LANG_ENGLISH;

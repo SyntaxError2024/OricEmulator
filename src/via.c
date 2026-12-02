@@ -6,6 +6,7 @@
 Via via;
 int tape_motor, vsync_lvl, kbd_row;
 int tape_in;
+static int tape_out;
 
 void via_update_irq(void) { via.irq = (via.ifr & via.ier & 0x7F) != 0; }
 
@@ -14,7 +15,7 @@ void via_reset(void)
     memset(&via, 0, sizeof via);
     via.t1c = via.t2c = 0xFFFF; via.t1l = via.t2l = 0xFFFF;
     via.cb1 = 1;
-    tape_motor = 0; kbd_row = 0;
+    tape_motor = 0; kbd_row = 0; tape_out = 0;
 }
 
 void via_set_cb1(int lvl)
@@ -29,13 +30,18 @@ void cb1_update(void) { via_set_cb1(tape_motor ? !tape_in : !vsync_lvl); }
 static void via_portb_out(void)
 {
     u8 pb = (u8)((via.orb & via.ddrb) | ~via.ddrb);
-    int m;
+    int m, o;
     kbd_row = pb & 7;
     m = (via.ddrb & 0x40) && (via.orb & 0x40);          /* PB6 pilotee par la VIA = moteur K7 */
     if (m != tape_motor) {
         tape_motor = m;
-        if (m) gen_start(); else gen_stop();
+        if (m) gen_start(); else { gen_stop(); tape_rec_flush(); }
         cb1_update();
+    }
+    o = (via.ddrb & 0x80) && (via.orb & 0x80);          /* PB7 pilotee par la VIA = sortie K7 */
+    if (o != tape_out) {
+        tape_out = o;
+        if (tape_motor) tape_rec_edge(o);
     }
 }
 
@@ -88,7 +94,7 @@ void via_write(int r, u8 v)
     case 2: via.ddrb = v; via_portb_out(); break;
     case 3: via.ddra = v; break;
     case 4: case 6: via.t1l = (u16)((via.t1l & 0xFF00) | v); break;
-    case 5: via.t1l = (u16)((via.t1l & 0x00FF) | (v << 8)); via.t1c = via.t1l; via.ifr &= ~0x40; via.t1_armed = 1; via_update_irq(); break;
+    case 5: via.t1l = (u16)((via.t1l & 0x00FF) | (v << 8)); via.t1c = via.t1l; via.ifr &= ~0x40; via.t1_armed = 1; if (via.acr & 0x80) { tape_out = 0; if (tape_motor) tape_rec_edge(0); } via_update_irq(); break;
     case 7: via.t1l = (u16)((via.t1l & 0x00FF) | (v << 8)); via.ifr &= ~0x40; via_update_irq(); break;
     case 8: via.t2l = (u16)((via.t2l & 0xFF00) | v); break;
     case 9: via.t2l = (u16)((via.t2l & 0x00FF) | (v << 8)); via.t2c = via.t2l; via.ifr &= ~0x20; via.t2_armed = 1; via_update_irq(); break;
@@ -104,7 +110,11 @@ void via_tick(int n)
 {
     via.t1c -= n;
     while (via.t1c < 0) {
-        if (via.t1_armed) { via.ifr |= 0x40; if (!(via.acr & 0x40)) via.t1_armed = 0; }
+        if (via.t1_armed) {
+            via.ifr |= 0x40;
+            if (via.acr & 0x80) { tape_out ^= 1; if (tape_motor) tape_rec_edge(tape_out); }
+            if (!(via.acr & 0x40)) via.t1_armed = 0;
+        }
         via.t1c += (via.acr & 0x40) ? via.t1l + 2 : 0x10000;
     }
     if (!(via.acr & 0x20)) {

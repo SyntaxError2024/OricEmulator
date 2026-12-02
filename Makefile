@@ -25,18 +25,10 @@ ifeq ($(OS),Windows_NT)
     CC      ?= gcc
     WINDRES ?= windres
 
-    ifeq ($(OS),Windows_NT)
-        # CMD.EXE standard Windows
-        MKDIR_OBJ := -@if not exist "$(OBJDIR)" mkdir "$(OBJDIR)"
-        RM_OBJ    := -@if exist "$(OBJDIR)" rmdir /S /Q "$(OBJDIR)"
-        RM_FILE   := -@if exist
-        KILL_EXE  := -taskkill /f /im $(TARGET) >NUL 2>&1
-    else
-        # Shell POSIX sous Windows (ex: Git Bash, MSYS2)
-        MKDIR_OBJ := mkdir -p $(OBJDIR)
-        RM_OBJ    := rm -rf $(OBJDIR)
-        RM_FILE   := rm -f
-    endif
+    MKDIR_OBJ := -@if not exist "$(OBJDIR)" mkdir "$(OBJDIR)"
+    RM_OBJ    := -@if exist "$(OBJDIR)" rmdir /S /Q "$(OBJDIR)"
+    RM_FILE   := -@if exist
+    KILL_EXE  := -taskkill /f /im $(TARGET) >NUL 2>&1
 
     TEST_RUNNER := $(TEST_TARGET)
 else
